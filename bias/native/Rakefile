@@ -1,0 +1,7 @@
+# frozen_string_literal: true
+
+require "rake/extensiontask"
+
+# `rake compile`, which Duel runs to build each version (its
+# conventional build, for a project with ext/ and a Rakefile).
+Rake::ExtensionTask.new("bias_native") { |ext| ext.lib_dir = "lib/bias_native" }

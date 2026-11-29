@@ -1,0 +1,3 @@
+# The extension, as `rake compile` builds it
+/lib/bias_native/
+/tmp/

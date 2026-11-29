@@ -25,7 +25,9 @@ That means two things above all:
   many times over, under load, and report what you saw.
   `ruby tasks/bias_check.rb 10` compares HEAD with itself ten times and
   sums up every benchmark's ratios across the runs, as the nightly bias
-  check does.
+  check does. [Identical code on GitHub-hosted runners](docs/hosted-runners.md)
+  records what made identical code measure apart there, and how it was
+  found.
 - **No missed regressions it could catch.** A change that makes Duel
   quieter by letting real slowdowns through (raising limits, dropping a
   metric, giving up sooner) needs as good a reason as a regression in
@@ -84,9 +86,11 @@ change to Duel can't break a plugin unnoticed. Run it by hand (Actions >
 Plugins > Run workflow) to check them whatever changed.
 
 The Bias workflow runs nightly (and by hand): it compares the main
-branch with itself, ten times for Duel's own benchmarks and five for
-duel-redis's (whose workers each start a Redis server), with
-`tasks/bias_check.rb`. Identical code must compare even, so a run that
+branch with itself, ten times for Duel's own benchmarks, and five each
+for duel-redis's (whose workers each start a Redis server) and for
+`bias/native`'s, a small C extension's (see
+[Identical code on GitHub-hosted runners](docs/hosted-runners.md)),
+with `tasks/bias_check.rb`. Identical code must compare even, so a run that
 reports a regression fails it. Its log ends with every benchmark's
 ratio in every run, and how each metric's ratios lean (above 1 is the
 candidate slower). Duel calls each run on its own, so a lean that no

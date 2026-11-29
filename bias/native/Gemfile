@@ -1,0 +1,9 @@
+# frozen_string_literal: true
+
+source "https://rubygems.org"
+
+# Duel, from this repository: the Bias workflow checks it as it is here.
+gem "duel", path: "../.."
+
+gem "rake"
+gem "rake-compiler"
