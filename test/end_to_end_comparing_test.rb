@@ -69,7 +69,7 @@ class EndToEndComparingTest < DuelTest
     assert_equal ["work"], results.map(&:name)
     assert_empty results.reject(&:passed?), out
     assert_includes out, "1 benchmark in"
-    assert_includes out, "0 regressed, 0 errors"
+    assert_includes out, "0 regressed, 0 faster, 0 errors"
     refute_path_exists File.join(candidate, "tmp", "duel"), "nothing written"
   end
 
@@ -87,7 +87,7 @@ class EndToEndComparingTest < DuelTest
 
     refute_predicate result, :passed?
     assert_equal worse, result.regressed, "and instructions, where they're counted"
-    assert_equal Duel::Runner::CONFIRM, result.confirmations.size
+    assert_equal Duel::CHECKS, result.confirmations.size
     assert_includes out, "REGRESSION work: worse #{worse.join(", ")} in every measurement"
     if stackprof?
       assert_includes out, "where the extra CPU went"

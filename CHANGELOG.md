@@ -7,6 +7,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- The report says what got faster. A benchmark that looks faster is
+  measured again from scratch, three times, as one that looks slower
+  is, once whatever can fail the run is done, and one faster in every
+  measurement improved: the Markdown report's heading is extra green
+  (`💚 Duel: 100% of benchmarks passed, 1 faster`, or `🔻 Duel: 1
+  benchmark failed, 1 faster`) and a table in view says by how much,
+  the terminal report says `IMPROVEMENT` and counts them, and the JSON
+  report has each benchmark's `improved` timings. A benchmark's
+  verdict is `faster` only where it improved. An improvement never
+  changes whether a run passes. It measures again the first three that
+  look faster, in the order they ran, and the report says how many it
+  didn't.
+- `--regression-checks N` and `--improvement-checks N` (`c.regression_checks`,
+  `c.improvement_checks`, `DUEL_REGRESSION_CHECKS` and
+  `DUEL_IMPROVEMENT_CHECKS`) set how many measurements again of what
+  looks worse or faster must agree, 3 by default, and
+  `--max-regression-checks N` and `--max-improvement-checks N` the most
+  benchmarks measured again, every one and 3 by default. Past the most
+  that look worse, the rest are judged on their first measurement, so
+  they fail. The report says what it didn't measure again (`CHECK
+  LIMIT:` in the terminal, "Check limit:" in the Markdown report, and
+  `unchecked` in the JSON report's), and the JSON report's `settings`
+  have all four.
+
 ### Fixed
 
 - On GitHub, `duel mark-passed` no longer fails with "Resource not

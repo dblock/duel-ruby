@@ -26,10 +26,12 @@ module Duel
     # The verdicts that fail a run, which stand out.
     FAILED = %w[regressed error].freeze
 
-    # What the heading starts with: a run that passed, one that failed (or
+    # What the heading starts with: a run that passed, one that passed
+    # with a benchmark faster (see Result#improved), one that failed (or
     # couldn't compare), one that failed but was accepted (see
     # Config#accept_label), and one with nothing compared.
     PASSED_MARK = "🟢"
+    IMPROVED_MARK = "💚"
     FAILED_MARK = "🔻"
     ACCEPTED_MARK = "🟡"
     NEUTRAL_MARK = "⬜"
@@ -75,7 +77,7 @@ module Duel
       elsif result.skipped then "skipped"
       elsif result.regressed.any? then "regressed"
       elsif result.unsettled? then "unsettled"
-      elsif result.timed.any? { |_, t| t.fetch("verdict") == "faster" } then "faster"
+      elsif result.improved.any? then "faster"
       elsif changed_counts(result).any? then "changed"
       else "same"
       end
@@ -104,6 +106,7 @@ module Duel
       @regressed = results.select { |r| @verdicts.fetch(r) == "regressed" }
       @skipped = results.count(&:skipped)
       @failed = @regressed + results.select(&:error)
+      @improved = results.select { |r| @verdicts.fetch(r) == "faster" }
     end
 
     # The Markdown: every regression explained, or as many as LIMIT has
@@ -119,12 +122,12 @@ module Duel
 
     # The Markdown, with the first +explained+ regressions explained.
     def render(explained)
-      [heading, @note, compared, cut_short, failures, across(confirmed: true), details(explained)].compact.join("\n\n") + "\n"
+      [heading, @note, compared, cut_short, unchecked, failures, across(confirmed: true), improvements, details(explained)].compact.join("\n\n") + "\n"
     end
 
     # The verdict: what failed (benchmarks, or a metric across the board),
     # and whether that was accepted, or that every benchmark compared
-    # passed, and those skipped.
+    # passed, and those faster, and those skipped.
     def heading
       compared = @results.size > @skipped
       slower = @runner.regressed_across
@@ -132,10 +135,12 @@ module Duel
         ("slower across the board in #{slower.join(", ")}" unless slower.empty?)].compact
       said << "accepted" if @accepted && said.any?
       mark = if said.any? then @accepted ? ACCEPTED_MARK : FAILED_MARK
+      elsif @improved.any? then IMPROVED_MARK
       elsif compared then PASSED_MARK
       else NEUTRAL_MARK
       end
       said << (compared ? "100% of benchmarks passed" : "no benchmarks compared") if said.empty?
+      said << "#{@improved.size} faster" if @improved.any?
       said << "#{@skipped} skipped" if @skipped.positive?
       "### #{mark} Duel: #{said.join(", ")}"
     end
@@ -149,12 +154,27 @@ module Duel
     # What the run left undone at its time limit, if it reached it.
     def cut_short = @runner.cut_short_note&.then { |note| "Time limit: #{note}." }
 
+    # What the run didn't measure again for being past the most it
+    # measures again (see Runner#unchecked), or nil.
+    def unchecked = @runner.unchecked_note&.then { |note| "Check limit: #{note}." }
+
     # The benchmarks that failed: what got worse and by how much, or the
     # error, and where the most extra CPU went, if a profile says.
     def failures
       return if @failed.empty?
 
       grid(["Benchmark", "Failure", "Most extra CPU in"], @failed.map { |r| [Summary.code(cell(r.name)), failure(r), top(r)] })
+    end
+
+    # The benchmarks that improved (no more than Runner measured again:
+    # see Settings#max_improvement_checks): what got faster, and by how
+    # much (in the first measurement).
+    def improvements
+      return if @improved.empty?
+
+      grid(["Benchmark", "Faster"], @improved.map do |r|
+        [Summary.code(cell(r.name)), r.improved.map { |metric| format("%s %+.1f%%", metric, (r.timed.fetch(metric).fetch("median") - 1) * 100) }.join(", ")]
+      end)
     end
 
     # What got worse, or the error's first line.

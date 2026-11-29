@@ -175,7 +175,7 @@ class AcrossConfirmTest < DuelTest
     assert verdicts.fetch("db_cpu").fetch("confirmed")
     assert_equal "\nSlower across the board in cpu, db_cpu, not measured again: the run reached its time limit " \
       "(1800s, --time-limit)\n", @out.string
-    assert_equal({"unmeasured" => [], "unconfirmed" => [], "across" => true}, runner.cut_short)
+    assert_equal({"unmeasured" => [], "unconfirmed" => [], "across" => true, "unimproved" => []}, runner.cut_short)
   end
 
   def test_cleared_when_not

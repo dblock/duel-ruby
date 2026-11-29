@@ -48,7 +48,7 @@ class RunnerTest < DuelTest
         line("a", 12, "cpu 1.000 [1.000, 1.000] same  allocations 2"),
         line("b", 12, "cpu 1.000 [1.000, 1.000] same  allocations 2"),
         "",
-        "2 benchmarks in 0s: 0 regressed, 0 errors, 0 with a timing too close to the limit to settle"
+        "2 benchmarks in 0s: 0 regressed, 0 faster, 0 errors, 0 with a timing too close to the limit to settle"
       ], out.lines(chomp: true)
       assert runner.passed?(results)
       assert_equal({"cpu" => {"median" => 1.0, "interval" => nil, "limit" => 1.005, "benchmarks" => 2, "verdict" => "unsettled"}},
@@ -390,7 +390,7 @@ class RunnerTest < DuelTest
         "  allocations (baseline): 2 String",
         "  where the extra CPU went (as a share of the baseline's: in each frame itself, and with what it called):",
         "     +10.0%  +10.0%  f",
-        "1 benchmark in 0s: 1 regressed, 0 errors, 0 with a timing too close to the limit to settle"
+        "1 benchmark in 0s: 1 regressed, 0 faster, 0 errors, 0 with a timing too close to the limit to settle"
       ], out.lines(chomp: true)
       refute runner.passed?(results)
       assert_equal 3, results.first.confirmations.size
@@ -431,7 +431,7 @@ class RunnerTest < DuelTest
       assert_equal %w[cpu instructions], a.regressed
       refute runner.passed?(results)
       assert_includes out, "\nREGRESSION a: slower in every measurement, by one of cpu, instructions\n  cpu: 100µs → 103µs an iteration"
-      assert_includes out, "\n1 benchmark in 0s: 1 regressed, 0 errors, 0 with a timing too close to the limit to settle\n",
+      assert_includes out, "\n1 benchmark in 0s: 1 regressed, 0 faster, 0 errors, 0 with a timing too close to the limit to settle\n",
         "its unsettled timings aren't counted again"
     end
   end
@@ -499,7 +499,7 @@ class RunnerTest < DuelTest
       results, out, = run_duel(workers)
 
       assert_equal %w[cpu], results.first.regressed
-      assert_equal Duel::Runner::CONFIRM, results.first.confirmations.size, "one timing: never one more"
+      assert_equal Duel::CHECKS, results.first.confirmations.size, "one timing: never one more"
       assert_nil results.first.profile
       assert_empty workers.requests("profile")
       assert_includes out, "REGRESSION boot: worse cpu in every measurement\n  cpu: 300ms → 330ms an iteration (1.10x)\n1 benchmark in"
@@ -657,6 +657,114 @@ class RunnerTest < DuelTest
     end
   end
 
+  # Faster at a benchmark: measured again, Duel::CHECKS times, to be
+  # as sure that it improved as a regression is before it fails.
+  def test_faster
+    with_fake_workers do |workers|
+      workers.benchmark("a")
+      workers.per_iteration["candidate"] = 90_000
+      results, out, runner = run_duel(workers)
+
+      assert runner.passed?(results)
+      assert_equal %w[cpu], results.first.improved
+      assert_equal 3, results.first.rechecks.size
+      assert_includes out, "\nMeasuring 1 benchmark that looked faster again, in fresh processes, up to 3 times each:\n" \
+        "#{line("a", 14, "cpu 0.900 [0.900, 0.900] faster  allocations 2")}\n"
+      assert_includes out, "\nIMPROVEMENT a: faster cpu in every measurement\n" \
+        "1 benchmark in 0s: 0 regressed, 1 faster, 0 errors, 0 with a timing too close to the limit to settle\n"
+      assert_equal 24, workers.made.size, "a lane for each of the 4 measurements"
+    end
+  end
+
+  # Past --max-improvement-checks, what looked faster isn't measured
+  # again, and stays the same: the run says so.
+  def test_faster_past_the_most_measured_again
+    with_fake_workers do |workers|
+      workers.benchmark("a")
+      workers.benchmark("b")
+      workers.per_iteration["candidate"] = 90_000
+      results, out, runner = run_duel(workers, max_improvement_checks: 1)
+
+      assert runner.passed?(results)
+      assert_equal [%w[cpu], []], results.map(&:improved)
+      assert_equal [3, 0], results.map { |r| r.rechecks.size }
+      assert_includes out, "\nMeasuring 1 benchmark that looked faster again, in fresh processes, up to 3 times each:\n"
+      assert_includes out, "CHECK LIMIT: 1 benchmark that looked faster not measured again, past --max-improvement-checks 1\n"
+      assert_equal({"regressions" => [], "improvements" => %w[b]}, runner.unchecked)
+    end
+  end
+
+  # Past --max-regression-checks, what looked worse is judged on one
+  # measurement: it fails, unconfirmed.
+  def test_slower_past_the_most_measured_again
+    with_fake_workers do |workers|
+      workers.benchmark("a")
+      workers.benchmark("b")
+      workers.per_iteration["candidate"] = 110_000
+      workers.profiler = false
+      results, out, runner = run_duel(workers, max_regression_checks: 1)
+
+      refute runner.passed?(results)
+      assert_equal [%w[cpu], %w[cpu]], results.map(&:regressed)
+      assert_equal [3, 0], results.map { |r| r.confirmations.size }
+      assert_includes out, "CHECK LIMIT: 1 benchmark that looked worse judged on one measurement, past --max-regression-checks 1\n"
+      assert_equal({"regressions" => %w[b], "improvements" => []}, runner.unchecked)
+    end
+  end
+
+  # With no checks, a speedup or slowdown is judged on its first
+  # measurement: nothing is measured again, and nothing was capped.
+  def test_no_checks
+    with_fake_workers do |workers|
+      workers.benchmark("a")
+      workers.per_iteration["candidate"] = 90_000
+      results, out, runner = run_duel(workers, improvement_checks: 0, regression_checks: 0)
+
+      assert_equal %w[cpu], results.first.improved
+      assert_empty results.first.rechecks
+      refute_includes out, "Measuring"
+      assert_nil runner.unchecked
+      assert_nil runner.unchecked_note
+    end
+    with_fake_workers do |workers|
+      workers.benchmark("a")
+      workers.per_iteration["candidate"] = 110_000
+      workers.profiler = false
+      results, out, = run_duel(workers, regression_checks: 0)
+
+      assert_equal %w[cpu], results.first.regressed
+      assert_empty results.first.confirmations
+      refute_includes out, "Measuring"
+    end
+  end
+
+  # Past no benchmarks measured again, a run where none looks worse or
+  # faster skipped nothing.
+  def test_none_measured_again_of_none
+    with_fake_workers do |workers|
+      workers.benchmark("a")
+      results, _, runner = run_duel(workers, max_regression_checks: 0, max_improvement_checks: 0)
+
+      assert runner.passed?(results)
+      assert_nil runner.unchecked
+    end
+  end
+
+  # Faster at more than one timing: each of them.
+  def test_faster_at_more_than_one_timing
+    with_fake_workers do |workers|
+      workers.metrics = [FakeWorkers::CPU, FakeWorkers::CPU.merge("name" => "instructions")]
+      workers.benchmark("a") do |side, iterations, _label|
+        time = iterations * ((side == "baseline") ? 100_000 : 90_000)
+        {"timed" => {"cpu" => time, "instructions" => time}, "counted" => {}, "heap" => 0}
+      end
+      results, out, = run_duel(workers)
+
+      assert_equal %w[cpu instructions], results.first.improved
+      assert_includes out, "\nIMPROVEMENT a: faster cpu, instructions in every measurement\n"
+    end
+  end
+
   # Once it's done, a run removes the builds that the ones it used
   # replace (see Duel::Resource.evict).
   def test_replaced_builds_removed
@@ -682,7 +790,7 @@ class RunnerTest < DuelTest
 
       assert_equal ["not measured: the run reached its time limit (0s, --time-limit)"] * 2, results.map(&:error)
       refute runner.passed?(results)
-      assert_equal({"unmeasured" => %w[a b], "unconfirmed" => [], "across" => false}, runner.cut_short)
+      assert_equal({"unmeasured" => %w[a b], "unconfirmed" => [], "across" => false, "unimproved" => []}, runner.cut_short)
       assert_includes out, "ERROR b: not measured: the run reached its time limit (0s, --time-limit)\n" \
         "TIME LIMIT: the run measured for longer than 0s, --time-limit: 2 benchmarks not measured. Raise --time-limit, " \
         "or make the slowest benchmarks quicker to settle\n2 benchmarks in"
@@ -753,7 +861,7 @@ class RunnerTest < DuelTest
         "TIME LIMIT: the run measured for longer than 1800s, --time-limit: across the board judged without measuring again."
       assert_equal %w[cpu], runner.regressed_across
       refute runner.passed?(results)
-      assert_equal({"unmeasured" => [], "unconfirmed" => [], "across" => true}, runner.cut_short)
+      assert_equal({"unmeasured" => [], "unconfirmed" => [], "across" => true, "unimproved" => []}, runner.cut_short)
       assert_equal 6, workers.made.size, "one lane: none to measure again"
     end
   end
@@ -780,7 +888,7 @@ class RunnerTest < DuelTest
       assert_equal ["Duel::Failed: head-1: RuntimeError: oops", "Errno::EPIPE: Broken pipe", nil], results.map(&:error)
       assert_equal ["  #{"broken".ljust(48)} error", "  #{"gone".ljust(48)} error"], out.lines(chomp: true)[1, 2]
       assert_includes out, "\nERROR broken: Duel::Failed: head-1: RuntimeError: oops\nERROR gone: Errno::EPIPE: Broken pipe\n"
-      assert_includes out, "3 benchmarks in 0s: 0 regressed, 2 errors"
+      assert_includes out, "3 benchmarks in 0s: 0 regressed, 0 faster, 2 errors"
       assert_equal 18, workers.made.size, "a new lane after each error"
       assert_equal 18, workers.log.count { |_, op| op == "stop" }
       refute runner.passed?(results)
@@ -819,7 +927,7 @@ class RunnerTest < DuelTest
       workers.benchmark("a") { |side, n, _| {"timed" => {"cpu" => n * ((side == "baseline") ? 100_000 : 102_000)}, "counted" => {}, "heap" => 0} }
       _, out, = run_duel(workers)
 
-      assert_includes out, "1 benchmark in 0s: 0 regressed, 0 errors, 1 with a timing too close to the limit to settle"
+      assert_includes out, "1 benchmark in 0s: 0 regressed, 0 faster, 0 errors, 1 with a timing too close to the limit to settle"
     end
   end
 end
@@ -868,7 +976,7 @@ class ConfirmTest < DuelTest
     assert_equal %w[cpu], result.regressed
     assert_equal "  #{"x".ljust(48)} judged on 1 measurement: the run reached its time limit (0s, --time-limit)\n",
       out.string.lines.last
-    assert_equal({"unmeasured" => [], "unconfirmed" => ["x"], "across" => false}, @runner.cut_short)
+    assert_equal({"unmeasured" => [], "unconfirmed" => ["x"], "across" => false, "unimproved" => []}, @runner.cut_short)
     assert_equal "the run measured for longer than 0s, --time-limit: 1 benchmark judged without measuring every one again. " \
       "Raise --time-limit, or make the slowest benchmarks quicker to settle", @runner.cut_short_note
   end
@@ -914,7 +1022,7 @@ class ConfirmTest < DuelTest
   end
 
   # One too close to call neither confirms it nor clears it: it's
-  # measured once more instead, up to CONFIRM times more.
+  # measured once more instead, up to Duel::CHECKS times more.
   def test_one_too_close_to_call_is_measured_again
     out = StringIO.new
     result = confirm("slower", "unsettled", "slower", "slower", out: out)
@@ -928,6 +1036,89 @@ class ConfirmTest < DuelTest
     assert_equal 3, result.close_calls.size
     assert_equal 1, result.confirmations.size
     assert_empty result.regressed, "the fourth, cleared"
+  end
+
+  # A benchmark that looked faster, measured again as +verdicts+ say.
+  def improve(*verdicts, out: StringIO.new, **overrides)
+    lane = FakeLane.new(verdicts.map { |v| suspect(v) })
+    result = suspect("faster")
+    runner = @runner = Duel::Runner.new(Duel::Config.new(tmpdir), settings(**overrides), tmpdir, out: out)
+    stub(Duel::Lane, :open, ->(*, &block) { block.call(lane) }) { elsewhere { runner.send(:improve, [result]) } }
+    result
+  end
+
+  def test_every_measurement_again_agrees_it_improved
+    result = improve("faster", "faster", "faster", "faster")
+
+    assert_equal 3, result.rechecks.size
+    assert_equal %w[cpu], result.improved
+  end
+
+  def test_the_first_that_clears_an_improvement_ends_them
+    result = improve("faster", "same", "faster")
+
+    assert_equal 2, result.rechecks.size
+    assert_empty result.improved
+  end
+
+  # Past the run's time limit, it measures nothing more: what it didn't
+  # measure again that often didn't improve.
+  def test_out_of_time_it_improved_on_nothing
+    out = StringIO.new
+    result = improve("faster", time_limit: 0.0, out: out)
+
+    assert_empty result.rechecks
+    assert_empty result.improved
+    assert_empty out.string, "nothing it'd measure"
+    assert_equal({"unmeasured" => [], "unconfirmed" => [], "across" => false, "unimproved" => ["x"]}, @runner.cut_short)
+    assert_equal "the run measured for longer than 0s, --time-limit: 1 benchmark that looked faster not measured again as often as it " \
+      "takes to say. Raise --time-limit, or make the slowest benchmarks quicker to settle", @runner.cut_short_note
+  end
+
+  # Out of time after a measurement again: what it has isn't enough.
+  def test_out_of_time_after_a_measurement_again
+    lane = FakeLane.new([suspect("faster")])
+    result = suspect("faster")
+    runner = Duel::Runner.new(Duel::Config.new(tmpdir), settings, tmpdir, out: (out = StringIO.new))
+    asked = 0
+    runner.define_singleton_method(:out_of_time?) { (asked += 1) > 2 }
+    stub(Duel::Lane, :open, ->(*, &block) { block.call(lane) }) { elsewhere { runner.send(:improve, [result]) } }
+
+    assert_equal 1, result.rechecks.size
+    assert_empty result.improved
+    assert_includes out.string, "Measuring 1 benchmark that looked faster again"
+    assert_equal %w[x], runner.cut_short.fetch("unimproved")
+  end
+
+  # Workers that won't start to measure it again: an error, so it didn't
+  # improve, and the run goes on.
+  def test_workers_that_wont_start_to_measure_it_again
+    [Duel::Failed.new("no"), Errno::ENOENT.new("ruby"), IOError.new("closed")].each do |error|
+      result = suspect("faster")
+      runner = Duel::Runner.new(Duel::Config.new(tmpdir), settings, tmpdir, out: (out = StringIO.new))
+      stub(Duel::Lane, :open, ->(*) { raise error }) { elsewhere { runner.send(:improve, [result]) } }
+
+      assert_equal ["#{error.class}: #{error}"], result.rechecks.map(&:error)
+      assert_equal %w[x], result.rechecks.map(&:name)
+      assert_empty result.improved
+      assert_includes out.string, "error\n"
+    end
+  end
+
+  # As many as it measures again, in the order they ran.
+  def test_the_most_it_improves
+    results = %w[a b c].map { |name| suspect("faster").tap { |r| r.instance_variable_set(:@name, name) } }
+    lane = FakeLane.new(Array.new(3) { suspect("faster") })
+    runner = Duel::Runner.new(Duel::Config.new(tmpdir), settings(max_improvement_checks: 1, max_regression_checks: 2), tmpdir, out: StringIO.new)
+    stub(Duel::Lane, :open, ->(*, &block) { block.call(lane) }) { elsewhere { runner.send(:improve, results) } }
+
+    assert_equal [%w[cpu], [], []], results.map(&:improved)
+    assert_equal %w[b c], runner.unchecked.fetch("improvements")
+    assert_equal "2 benchmarks that looked faster not measured again, past --max-improvement-checks 1", runner.unchecked_note
+    runner.instance_variable_set(:@unchecked_regressions, %w[d])
+
+    assert_equal "1 benchmark that looked worse judged on one measurement, past --max-regression-checks 2, " \
+      "2 benchmarks that looked faster not measured again, past --max-improvement-checks 1", runner.unchecked_note
   end
 end
 

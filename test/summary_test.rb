@@ -43,14 +43,16 @@ class SummaryTest < DuelTest
 
   # A runner that ran (with these verdicts across the board, Rubies and
   # seconds), for results made by hand.
-  def runner(across: {}, rubies: {"baseline" => "ruby 3.4", "candidate" => "ruby 3.4"}, seconds: 1.0, plugins: [], cut_short: nil)
+  def runner(across: {}, rubies: {"baseline" => "ruby 3.4", "candidate" => "ruby 3.4"}, seconds: 1.0, plugins: [], cut_short: nil,
+    unchecked: {}, **overrides)
     config = Duel::Config.new(candidate)
     config.define_singleton_method(:plugins) { plugins }
-    Duel::Runner.new(config, settings, File.join(tmpdir, "base"), out: StringIO.new).tap do |r|
+    Duel::Runner.new(config, settings(**overrides), File.join(tmpdir, "base"), out: StringIO.new).tap do |r|
       r.instance_variable_set(:@across, across)
       r.instance_variable_set(:@rubies, rubies)
       r.instance_variable_set(:@seconds, seconds)
       cut_short&.each { |what, value| r.instance_variable_set({"across" => :@across_cut}.fetch(what, :"@#{what}"), value) }
+      unchecked.each { |what, names| r.instance_variable_set(:"@unchecked_#{what}", names) }
     end
   end
 
@@ -100,7 +102,7 @@ class SummaryTest < DuelTest
       workers.profile("candidate", {"samples" => 110, "frames" => [["f", 20, 20], ["g", 6, 6]]})
 
       assert_equal <<~MARKDOWN, summarize(workers)
-        ### 🔻 Duel: 2 benchmarks failed, 1 skipped
+        ### 🔻 Duel: 2 benchmarks failed, 1 faster, 1 skipped
 
         Compared def5678 with abc1234 (where HEAD left `main`). The baseline can't run the skipped benchmark.
 
@@ -108,6 +110,10 @@ class SummaryTest < DuelTest
         |---|---|---|
         | `slow: work` | cpu +10.0%, allocations 2 → 3 | `f` +10.0% |
         | `broken` | error: `Duel::Failed: head-1: RuntimeError: oops` |  |
+
+        | Benchmark | Faster |
+        |---|---|
+        | `fast: work` | cpu -10.0% |
 
         <details>
         <summary>Details: 8 benchmarks in 12s, 1 unsettled</summary>
@@ -262,13 +268,30 @@ class SummaryTest < DuelTest
   # A run cut short at its time limit says what it left undone, under the
   # versions.
   def test_cut_short
-    cut = {"unmeasured" => %w[b c], "unconfirmed" => %w[a], "across" => true}
+    cut = {"unmeasured" => %w[b c], "unconfirmed" => %w[a], "across" => true, "unimproved" => %w[d]}
     markdown = summary([errored("b", "not measured"), errored("c", "not measured")], runner: runner(cut_short: cut))
 
     assert_includes markdown, "Compared def5678 with abc1234 (where HEAD left `main`).\n\nTime limit: the run measured for longer " \
       "than 1800s, --time-limit: 2 benchmarks not measured, 1 benchmark judged without measuring every one again, across the " \
-      "board judged without measuring again. Raise --time-limit, or make the slowest benchmarks quicker to settle.\n\n| Benchmark |"
+      "board judged without measuring again, 1 benchmark that looked faster not measured again as often as it takes to say. " \
+      "Raise --time-limit, or make the slowest benchmarks quicker to settle.\n\n| Benchmark |"
     refute_includes summary([result("a")]), "Time limit", "only a run cut short"
+  end
+
+  # Past the most it measures again: what it judged on one measurement,
+  # and what it didn't say improved, after the time limit's note.
+  def test_unchecked
+    cut = {"unmeasured" => %w[c]}
+    unchecked = {regressions: %w[a b], improvements: %w[d]}
+    run = runner(cut_short: cut, unchecked: unchecked, max_regression_checks: 2, max_improvement_checks: 1)
+    markdown = summary([errored("c", "not measured")], runner: run)
+
+    assert_includes markdown, "quicker to settle.\n\nCheck limit: 2 benchmarks that looked worse judged on one measurement, past " \
+      "--max-regression-checks 2, 1 benchmark that looked faster not measured again, past --max-improvement-checks 1.\n\n| Benchmark |"
+    markdown = summary([result("a")], runner: runner(unchecked: {improvements: %w[d e]}, max_improvement_checks: 0))
+
+    assert_includes markdown, "\n\nCheck limit: 2 benchmarks that looked faster not measured again, past --max-improvement-checks 0.\n\n"
+    refute_includes summary([result("a")]), "Check limit", "only a run past one"
   end
 
   # Benchmarks the baseline can't run are skipped, which fails nothing.
@@ -422,10 +445,67 @@ class SummaryTest < DuelTest
     assert_includes summary([r]), "| `a` | changed | cpu 1.000 [0.990, 1.010] | allocations 2 → 1.5<br>queries 1 → 1.5 |\n"
   end
 
-  # Faster at one timing, though the same at another.
+  # A result faster at one timing, though the same at another, in the
+  # first measurement, and in +again+ measurements again (Duel::CHECKS,
+  # by default, so that it improved).
+  def faster(name, again: Duel::CHECKS, median: 0.9)
+    timed = {"cpu" => "faster", "instructions" => "same"}
+    result(name, timed: timed, median: median).tap do |r|
+      again.times { r.rechecks << result(name, timed: timed) }
+      r.judge_improvement(Duel::CHECKS)
+    end
+  end
+
+  # Faster in every measurement: in the heading, which is extra green,
+  # and in view, by how much.
   def test_faster
-    assert_includes summary([result("a", timed: {"cpu" => "faster", "instructions" => "same"})]),
-      "| `a` | faster | cpu 1.000 [0.990, 1.010] faster<br>instructions 1.000 [0.990, 1.010] |\n"
+    assert_equal <<~MARKDOWN, summary([faster("a"), result("b")]).split("\n\n<details>").first + "\n"
+      ### 💚 Duel: 100% of benchmarks passed, 1 faster
+
+      Compared def5678 with abc1234 (where HEAD left `main`).
+
+      | Benchmark | Faster |
+      |---|---|
+      | `a` | cpu -10.0% |
+    MARKDOWN
+    assert_includes summary([faster("a")]), "| `a` | faster | cpu 0.900 [0.990, 1.010] faster<br>instructions 0.900 [0.990, 1.010] |\n"
+  end
+
+  # Faster in the first measurement, but not measured again as often as
+  # it takes (the run reached its time limit): it didn't improve.
+  def test_faster_but_not_confirmed
+    markdown = summary([faster("a", again: Duel::CHECKS - 1)])
+
+    assert_match(/\A### 🟢 Duel: 100% of benchmarks passed\n/, markdown)
+    assert_includes markdown, "| `a` | same | cpu 0.900 [0.990, 1.010] faster<br>instructions 0.900 [0.990, 1.010] |\n"
+    refute_includes markdown, "| Benchmark | Faster |"
+  end
+
+  # A run that failed says what improved too, under its failures.
+  def test_faster_and_failed
+    markdown = summary([faster("a"), result("b", timed: {"cpu" => "slower"})])
+
+    assert_match(/\A### 🔻 Duel: 1 benchmark failed, 1 faster\n/, markdown)
+    assert_includes markdown, "| `b` | cpu +0.0% |\n\n| Benchmark | Faster |\n|---|---|\n| `a` | cpu -10.0% |\n"
+  end
+
+  # Each timing that improved, on a row of a benchmark's own.
+  def test_faster_at_more_than_one_timing
+    timed = {"cpu" => "faster", "instructions" => "faster"}
+    r = result("a|b", timed: timed, median: 0.95)
+    Duel::CHECKS.times { r.rechecks << result("a|b", timed: timed) }
+    r.judge_improvement(Duel::CHECKS)
+
+    assert_includes summary([r]), "| Benchmark | Faster |\n|---|---|\n| `a\\|b` | cpu -5.0%, instructions -5.0% |\n"
+  end
+
+  # Every one that improved is in view: no more than were measured
+  # again (Settings#max_improvement_checks).
+  def test_every_one_faster_in_view
+    markdown = summary([faster("a", median: 0.8), faster("b"), faster("c")])
+
+    assert_match(/\A### 💚 Duel: 100% of benchmarks passed, 3 faster\n/, markdown)
+    assert_includes markdown, "| `a` | cpu -20.0% |\n| `b` | cpu -10.0% |\n| `c` | cpu -10.0% |\n\n<details>"
   end
 
   # A name, or why it was skipped, that would break a table's row.
