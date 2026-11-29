@@ -72,12 +72,13 @@ module Duel
   # @api private
   # Of +jobs+ and +processes+, +fit+ names those Duel may lower to fit
   # the memory available (see Runner#fit): the defaults, but not what
-  # an option set.
+  # an option set. +confirm_gap+ is Runner::CONFIRM_GAP, but in Duel's
+  # own tests, which needn't wait.
   Settings = Struct.new(:base, :base_dir, :candidate_dir, :filter, :jobs, :processes, :limit, :confidence, :warm, :force,
-    :config_path, :timeout, :ruby, :pushed, :target, :time_limit, :accepted, :repository, :fit) do
+    :config_path, :timeout, :ruby, :pushed, :target, :time_limit, :accepted, :repository, :fit, :confirm_gap) do
     # @type self: singleton(Settings)
     def self.defaults = new(filter: //, jobs: 1, processes: PROCESSES, limit: 1.02, confidence: 0.99, warm: nil, force: false,
-      timeout: TIMEOUT, time_limit: TIME_LIMIT, fit: [])
+      timeout: TIMEOUT, time_limit: TIME_LIMIT, fit: [], confirm_gap: Runner::CONFIRM_GAP)
   end
 
   # One version as a run has it (see Runner#prepare), +name+d "baseline"
@@ -117,6 +118,15 @@ module Duel
     # worse, before it fails, and of each that looked faster, before it
     # improved.
     CONFIRM = 3
+
+    # The fewest seconds from the end of one measurement of a suspect to
+    # the start of the next (see #confirm). A machine can slow one
+    # version's workers for a while, fresh ones too: on a GitHub-hosted
+    # runner, identical code measured 4% slower in four measurements in a
+    # row, 20 seconds in all, and the same in the next, right after.
+    # Measured again at once, a suspect is measured in the same spell,
+    # which confirms it. A real slowdown is still there after the wait.
+    CONFIRM_GAP = 60.0
 
     # +number+ of +noun+, in its plural for any number but one ("1
     # benchmark", "2 benchmarks").
@@ -165,6 +175,7 @@ module Duel
       @lock = Mutex.new
       @unmeasured = [] #: Array[String]
       @unconfirmed = [] #: Array[String]
+      @ended = {} #: Hash[String, Float]
       @across_cut = false
       @unimproved = [] #: Array[String]
     end
@@ -209,7 +220,7 @@ module Duel
     # fails what still looks worse in all of them, so a run cut short
     # never passes a regression it would have failed. Each measurement it
     # started runs to its end.
-    def out_of_time? = monotonic - @started > @settings.time_limit
+    def out_of_time?(at = monotonic) = at - @started > @settings.time_limit
 
     # The plugins the configuration used (Config#plugins), by name.
     def plugins = @config.plugins
@@ -431,10 +442,21 @@ module Duel
       results
     end
 
+    # Measures +name+ on +lane+, noting when the measurement ended (see
+    # #confirm).
     def attempt(lane, name)
       lane.compare(name)
     rescue Failed, SystemCallError, IOError => e
       errored(name, e)
+    ensure
+      ended(name)
+    end
+
+    # Notes that a measurement of +name+ just ended (see #attempt).
+    # mutant:disable -- CRuby's Hash#[]= is atomic anyway, and JRuby's isn't
+    def ended(name)
+      now = monotonic
+      @lock.synchronize { @ended[name] = now }
     end
 
     def errored(name, error) = Result.new(name).tap { |r| r.error = "#{error.class}: #{error}" }
@@ -451,31 +473,45 @@ module Duel
 
     # Measures each suspect again, from scratch, in fresh processes, until
     # one measurement clears it or CONFIRM agree (and once more for each
-    # too close to call, up to CONFIRM more: see Result#confirm). One that
-    # can't be measured again is an error: that neither confirms that it's
-    # worse nor clears it, so the run fails, and says why.
+    # too close to call, up to CONFIRM more: see Result#confirm), each
+    # measurement at least CONFIRM_GAP seconds after its last (see
+    # #confirm_once). The suspects take turns, so one's wait is
+    # another's measurement, and the waits count towards the time limit.
+    # One that can't be measured again is an error: that neither confirms
+    # that it's worse nor clears it, so the run fails, and says why.
     def confirm(suspects)
       return if suspects.empty?
 
-      @out.puts "\nMeasuring #{Runner.count(suspects.size, "benchmark")} that looked worse again, in fresh processes, up to " \
-        "#{CONFIRM} times each (#{CONFIRM + 1} if what's slower differs, and once more for each too close to call):"
-      suspects.each do |result|
-        while result.confirming?
-          if out_of_time?
-            @unconfirmed << result.name
-            @out.puts format("  %-48s judged on %s: the run reached its time limit (%s)", result.name,
-              Runner.count(result.confirmations.size + 1, "measurement"), limit_text)
-            break
-          end
-          again = measure_again(result.name)
-          if again.error
-            result.error = "looked worse (#{result.regressed.join(", ")}), and couldn't be measured again: #{again.error}"
-            @out.puts line(again)
-          else
-            @out.puts line(again) + (result.confirm(again) ? "  (too close to call: once more)" : "")
-          end
-        end
+      @out.puts "\nMeasuring #{Runner.count(suspects.size, "benchmark")} that looked worse again, in fresh processes, " \
+        "each #{@settings.confirm_gap.round}s or more after the last, up to #{CONFIRM} times each " \
+        "(#{CONFIRM + 1} if what's slower differs, and once more for each too close to call):"
+      pending = suspects.select(&:confirming?)
+      pending = pending.select { |result| confirm_once(result) } until pending.empty?
+    end
+
+    # Measures +result+ again, once its last measurement is
+    # Settings#confirm_gap (CONFIRM_GAP) seconds behind (see #confirm), or
+    # where the run would reach its time limit by then, judges it on what
+    # it has, at once. Returns whether it's to be measured again.
+    def confirm_once(result)
+      at = [@ended.fetch(result.name) + @settings.confirm_gap, monotonic].max
+      if out_of_time?(at)
+        @unconfirmed << result.name
+        @out.puts format("  %-48s judged on %s: the run reached its time limit (%s)", result.name,
+          Runner.count(result.confirmations.size + 1, "measurement"), limit_text)
+        return false
       end
+
+      seconds = at - monotonic
+      sleep(seconds) if seconds.positive?
+      again = measure_again(result.name)
+      if again.error
+        result.error = "looked worse (#{result.regressed.join(", ")}), and couldn't be measured again: #{again.error}"
+        @out.puts line(again)
+      else
+        @out.puts line(again) + (result.confirm(again) ? "  (too close to call: once more)" : "")
+      end
+      result.confirming?
     end
 
     # Measures each that looked better again, from scratch, in fresh

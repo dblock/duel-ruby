@@ -413,6 +413,7 @@ class DuelTest < Minitest::Test
       s.processes = 3
       s.time_limit = 1800.0
       s.warm = 0.0
+      s.confirm_gap = 0.0 # (no waits between confirmations: see ConfirmTest)
       overrides.each { |key, value| s[key] = value }
     end
   end

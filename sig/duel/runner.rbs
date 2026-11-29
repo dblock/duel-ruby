@@ -76,15 +76,18 @@ module Duel
     # Of jobs and processes, those Duel may lower to fit the memory
     # available (see Runner#fit).
     attr_accessor fit: Array[:jobs | :processes]
+    # The fewest seconds between measurements of a suspect: CONFIRM_GAP,
+    # but in Duel's own tests.
+    attr_accessor confirm_gap: Float
 
     def self.new: (?String? base, ?String? base_dir, ?String? candidate_dir, ?Regexp filter, ?Integer jobs,
                    ?Integer processes, ?Float limit, ?Float confidence, ?Float? warm, ?bool force, ?String? config_path,
                    ?Float timeout, ?Config::ruby ruby, ?String? pushed,
-                   ?String? target, ?Float time_limit, ?String? accepted, ?String? repository, ?Array[:jobs | :processes] fit) -> instance
+                   ?String? target, ?Float time_limit, ?String? accepted, ?String? repository, ?Array[:jobs | :processes] fit, ?Float confirm_gap) -> instance
                 | (?base: String?, ?base_dir: String?, ?candidate_dir: String?, ?filter: Regexp, ?jobs: Integer,
                    ?processes: Integer, ?limit: Float, ?confidence: Float, ?warm: Float?, ?force: bool,
                    ?config_path: String?, ?timeout: Float, ?ruby: Config::ruby, ?pushed: String?,
-                   ?target: String?, ?time_limit: Float, ?accepted: String?, ?repository: String?, ?fit: Array[:jobs | :processes]) -> instance
+                   ?target: String?, ?time_limit: Float, ?accepted: String?, ?repository: String?, ?fit: Array[:jobs | :processes], ?confirm_gap: Float) -> instance
 
     def self.defaults: () -> Settings
   end
@@ -127,6 +130,10 @@ module Duel
 
     CONFIRM: Integer
 
+    # The fewest seconds from the end of one measurement of a suspect to
+    # the start of the next.
+    CONFIRM_GAP: Float
+
     # +number+ of +noun+, in its plural for any number but one.
     def self.count: (Integer number, String noun, ?String plural) -> String
 
@@ -147,6 +154,7 @@ module Duel
     @started: Float
     @unmeasured: Array[String]
     @unconfirmed: Array[String]
+    @ended: Hash[String, Float]
     @across_cut: bool
     @unimproved: Array[String]
 
@@ -179,7 +187,7 @@ module Duel
     def cut_short_note: () -> String?
 
     # Whether the run has measured for longer than its time limit.
-    def out_of_time?: () -> bool
+    def out_of_time?: (?Float at) -> bool
 
     # The plugins the configuration used, by name.
     def plugins: () -> Array[Symbol]
@@ -245,9 +253,13 @@ module Duel
 
     def measure_all: (Array[Lane] lanes, Array[String] names) -> Array[Result]
 
+    # Measures +name+ on +lane+, noting when the measurement ended.
     def attempt: (Lane lane, String name) -> Result
 
     def errored: (String name, Exception error) -> Result
+
+    # Notes that a measurement of +name+ just ended.
+    def ended: (String name) -> void
 
     # A benchmark the run reached its time limit before it measured.
     def unmeasured: (String name) -> Result
@@ -263,6 +275,12 @@ module Duel
     # A measurement again, from scratch: an error where it fails, or its
     # workers won't start.
     def measure_again: (String name) -> Result
+
+    # Measures +result+ again once its last measurement is CONFIRM_GAP
+    # seconds behind, or judges it on what it has where the run would
+    # reach its time limit by then, returning whether it's to be measured
+    # again.
+    def confirm_once: (Result result) -> bool
 
     def profile: (Array[Result] regressed) -> void
 

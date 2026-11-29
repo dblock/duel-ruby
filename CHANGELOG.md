@@ -42,6 +42,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   plugin starts its server again on another.
 - Ruby 3.3 support: Duel needed Ruby 3.4.
 
+### Changed
+
+- A benchmark that looked worse is measured again a minute or more after
+  its last measurement ended, not at once. A GitHub-hosted runner can
+  slow one version's workers for a while, fresh ones too: identical code
+  measured 4% slower there in four measurements in a row, 20 seconds in
+  all, and the same in the next measurement, right after. Measured again
+  at once, it failed. Benchmarks that looked worse take turns, so one's
+  wait is another's measurement. A run where nothing looks worse takes
+  no longer, and one where something does, up to three minutes more.
+  Where the wait would end past the run's time limit, the benchmark is
+  judged on the measurements it has, as it was when the run reached the
+  limit.
+
 ### Fixed
 
 - A benchmark that looked slower no longer passes where measuring it

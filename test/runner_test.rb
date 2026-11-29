@@ -379,8 +379,8 @@ class RunnerTest < DuelTest
         out.lines.first.chomp,
         a,
         "",
-        "Measuring 1 benchmark that looked worse again, in fresh processes, up to 3 times each (4 if what's slower differs, and once more for each " \
-          "too close to call):",
+        "Measuring 1 benchmark that looked worse again, in fresh processes, each 0s or more after the last, up to 3 times each (4 if what's " \
+          "slower differs, and once more for each too close to call):",
         a, a, a,
         "",
         "REGRESSION a: worse cpu, allocations in every measurement",
@@ -899,8 +899,8 @@ class ConfirmTest < DuelTest
   end
 
   # A result with these verdicts: of CPU time, or by metric.
-  def suspect(verdicts)
-    Duel::Result.new("x").tap do |r|
+  def suspect(verdicts, name = "x")
+    Duel::Result.new(name).tap do |r|
       (verdicts.is_a?(Hash) ? verdicts : {"cpu" => verdicts}).each do |metric, verdict|
         r.timed[metric] = {"verdict" => verdict, "median" => 1.0, "interval" => [1.0, 1.0], "pairs" => 10}
       end
@@ -913,6 +913,7 @@ class ConfirmTest < DuelTest
     lane = FakeLane.new(verdicts.map { |v| suspect(v) })
     result = suspect(first)
     runner = @runner = Duel::Runner.new(Duel::Config.new(tmpdir), settings(**overrides), tmpdir, out: out)
+    @slept = clock(runner)
     original = Duel::Lane.method(:open)
     Duel::Lane.define_singleton_method(:open) { |*, &block| block.call(lane) }
     begin
@@ -921,6 +922,101 @@ class ConfirmTest < DuelTest
       Duel::Lane.define_singleton_method(:open, original)
     end
     result
+  end
+
+  # Runs +runner+ on a clock of its own, at +now+, which its waits move
+  # on (each one's seconds in what it returns): the run started a second
+  # before, and x was measured last now.
+  def clock(runner, now: 1000.0)
+    slept = []
+    runner.instance_variable_set(:@started, now - 1)
+    runner.instance_variable_get(:@ended)["x"] = now
+    runner.define_singleton_method(:monotonic) { now }
+    runner.define_singleton_method(:sleep) { |seconds| (slept << seconds) && (now += seconds) }
+    slept
+  end
+
+  # Each measurement again is CONFIRM_GAP seconds after the last, saying
+  # so.
+  def test_measured_again_after_a_gap
+    out = StringIO.new
+    result = confirm("slower", "slower", "slower", out: out, confirm_gap: Duel::Runner::CONFIRM_GAP)
+
+    assert_equal 3, result.confirmations.size
+    assert_equal [60.0] * 3, @slept
+    assert_in_delta(60.0, Duel::Settings.defaults.confirm_gap)
+    assert_includes out.string, "\nMeasuring 1 benchmark that looked worse again, in fresh processes, each 60s or more after the last, " \
+      "up to 3 times each (4 if what's slower differs, and once more for each too close to call):\n"
+  end
+
+  # Suspects take turns: one's wait is another's measurement, and one
+  # measured long enough ago is measured at once.
+  def test_suspects_take_turns
+    lane = Object.new
+    measured = []
+    queues = {"x" => [suspect("slower"), suspect("same")], "y" => %w[slower slower slower].map { |v| suspect(v, "y") }}
+    lane.define_singleton_method(:compare) { |name| (measured << name) && queues.fetch(name).shift }
+    runner = Duel::Runner.new(Duel::Config.new(tmpdir), settings(confirm_gap: 60.0), tmpdir, out: StringIO.new)
+    slept = clock(runner)
+    runner.instance_variable_get(:@ended)["y"] = 1000.0 - 90
+    suspects = [suspect("slower"), suspect("slower", "y")]
+    stub(Duel::Lane, :open, ->(*, &block) { block.call(lane) }) { elsewhere { runner.send(:confirm, suspects) } }
+
+    assert_equal %w[x y x y y], measured
+    assert_equal [60.0] * 3, slept, "y measured at once, after x"
+    assert_equal [2, 3], suspects.map { |r| r.confirmations.size }, "x cleared in its second"
+  end
+
+  # Where a wait would end past the run's time limit, a suspect is judged
+  # on what it has, without waiting. (One ending at the limit is waited.)
+  def test_a_wait_past_the_time_limit
+    out = StringIO.new
+    lane = FakeLane.new([suspect("slower"), suspect("slower")])
+    runner = Duel::Runner.new(Duel::Config.new(tmpdir), settings(time_limit: 120.0, confirm_gap: 60.0), tmpdir, out: out)
+    slept = clock(runner)
+    runner.instance_variable_set(:@started, 940.0)
+    result = suspect("slower")
+    stub(Duel::Lane, :open, ->(*, &block) { block.call(lane) }) { elsewhere { runner.send(:confirm, [result]) } }
+
+    assert_equal [60.0], slept
+    assert_equal 1, result.confirmations.size
+    assert_includes out.string, "judged on 2 measurements: the run reached its time limit (120s, --time-limit)\n"
+  end
+
+  # Out of time by now, a suspect measured long ago is judged on what it
+  # has, though it was past its gap long before the time limit.
+  def test_measured_long_ago_and_out_of_time_now
+    out = StringIO.new
+    runner = Duel::Runner.new(Duel::Config.new(tmpdir), settings(time_limit: 100.0, confirm_gap: 60.0), tmpdir, out: out)
+    slept = clock(runner)
+    runner.instance_variable_set(:@started, 800.0)
+    runner.instance_variable_get(:@ended)["x"] = 810.0
+    result = suspect("slower")
+    stub(Duel::Lane, :open, ->(*) { flunk "measured again" }) { elsewhere { runner.send(:confirm, [result]) } }
+
+    assert_empty slept
+    assert_includes out.string, "judged on 1 measurement: the run reached its time limit (100s, --time-limit)\n"
+  end
+
+  # A suspect no longer looking worse isn't measured again.
+  def test_only_suspects_still_looking_worse
+    runner = Duel::Runner.new(Duel::Config.new(tmpdir), settings, tmpdir, out: StringIO.new)
+    clock(runner)
+    cleared = suspect("same")
+    stub(Duel::Lane, :open, ->(*) { flunk "measured again" }) { elsewhere { runner.send(:confirm, [cleared]) } }
+
+    assert_empty cleared.confirmations
+  end
+
+  # A measurement notes when it ended, a failed one too.
+  def test_a_measurement_notes_when_it_ended
+    runner = Duel::Runner.new(Duel::Config.new(tmpdir), settings, tmpdir, out: StringIO.new)
+    clock(runner, now: 5.0)
+    failing = Object.new
+    failing.define_singleton_method(:compare) { |_| raise Duel::Failed, "gone" }
+
+    assert_equal "Duel::Failed: gone", runner.send(:attempt, failing, "y").error
+    assert_equal({"x" => 5.0, "y" => 5.0}, runner.instance_variable_get(:@ended))
   end
 
   # Past the run's time limit, a suspect is judged on the measurements it
@@ -944,8 +1040,9 @@ class ConfirmTest < DuelTest
     lane = FakeLane.new([suspect("slower")])
     result = suspect("slower")
     runner = Duel::Runner.new(Duel::Config.new(tmpdir), settings, tmpdir, out: out)
+    clock(runner)
     asked = 0
-    runner.define_singleton_method(:out_of_time?) { (asked += 1) > 1 }
+    runner.define_singleton_method(:out_of_time?) { |*| (asked += 1) > 1 }
     stub(Duel::Lane, :open, ->(*, &block) { block.call(lane) }) { elsewhere { runner.send(:confirm, [result]) } }
 
     assert_equal 1, result.confirmations.size
@@ -1000,6 +1097,7 @@ class ConfirmTest < DuelTest
   def confirm_with(result = suspect("slower"), &again)
     runner = Duel::Runner.new(Duel::Config.new(tmpdir), settings, tmpdir, out: (out = StringIO.new))
     runner.instance_variable_set(:@across, {})
+    runner.instance_variable_get(:@ended)[result.name] = 0.0 # (measured long ago: no wait)
     stub(Duel::Lane, :open, again) { elsewhere { runner.send(:confirm, [result]) } }
     [result, runner, out.string]
   end
