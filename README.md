@@ -20,7 +20,7 @@ Comparing 12 benchmarks, 2 at a time: baseline /src/.3f9c2a1b against candidate 
 ...
 REGRESSION parse: a large document: worse cpu in every measurement
   cpu: 112.4µs → 121.5µs an iteration (1.08x)
-12 benchmarks in 14s: 1 regressed, 0 errors, 0 with a timing too close to the limit to settle
+12 benchmarks in 14s: 1 regressed, 0 faster, 0 errors, 0 with a timing too close to the limit to settle
 ```
 
 ## Never slower
@@ -224,7 +224,7 @@ each option that `.duel.rb` can set too (see
 | `DUEL_CANDIDATE` | `--candidate` |
 | `DUEL_FILTER` | `--filter` |
 | `DUEL_RUBY` | `--ruby` |
-| `DUEL_LIMIT`, `DUEL_CONFIDENCE`, `DUEL_JOBS`, `DUEL_PROCESSES`, `DUEL_TIMEOUT`, `DUEL_TIME_LIMIT`, `DUEL_WARM` | `--limit`, `--confidence`, `--jobs`, `--processes`, `--timeout`, `--time-limit`, `--warm` |
+| `DUEL_LIMIT`, `DUEL_CONFIDENCE`, `DUEL_JOBS`, `DUEL_PROCESSES`, `DUEL_TIMEOUT`, `DUEL_TIME_LIMIT`, `DUEL_WARM`, `DUEL_REGRESSION_CHECKS`, `DUEL_IMPROVEMENT_CHECKS`, `DUEL_MAX_REGRESSION_CHECKS`, `DUEL_MAX_IMPROVEMENT_CHECKS` | `--limit`, `--confidence`, `--jobs`, `--processes`, `--timeout`, `--time-limit`, `--warm`, `--regression-checks`, `--improvement-checks`, `--max-regression-checks`, `--max-improvement-checks` |
 | `DUEL_FORCE=1` (or `true`) | `--force` (`0` or `false` is off, and anything else fails) |
 
 An option on the command line takes precedence over its variable,
@@ -353,7 +353,10 @@ where the extra CPU went (as a share of the baseline's: in each frame itself, an
 ````
 
 When every benchmark passes, the heading says `🟢 Duel: 100% of
-benchmarks passed`, and only the commits are in view. A timing too
+benchmarks passed`, and only the commits are in view. When a benchmark
+was faster in every measurement too, as surely as a regression is
+slower before it fails, the heading is extra green, `💚 Duel: 100% of
+benchmarks passed, 1 faster`, and a table says by how much. A timing too
 close to the limit to call doesn't fail the run, and is in the details.
 A benchmark that the baseline can't run (a new one, say) is skipped, and
 the heading counts it. A run that has nothing to compare, or no release

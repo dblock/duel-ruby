@@ -42,6 +42,8 @@ module Duel
     @details: Hash[String, Hash[String, String]]
     @confirmations: Array[Result]
     @close_calls: Array[Result]
+    @rechecks: Array[Result]
+    @improved: Array[String]
     @processes: Hash[String, processes]
     @n: Integer?
     @seconds: Float?
@@ -69,6 +71,13 @@ module Duel
     # The measurements again that were too close to call.
     # @api private
     attr_reader close_calls: Array[Result]
+
+    # The measurements again of one that looked better.
+    # @api private
+    attr_reader rechecks: Array[Result]
+
+    # The timed metrics it improved on.
+    attr_reader improved: Array[String]
 
     # Each worker's median of each measure judged by process, by metric.
     # @api private
@@ -127,18 +136,36 @@ module Duel
     # @api private
     def slower: () -> Array[String]
 
+    # The timed metrics on which the candidate was faster.
+    # @api private
+    def faster: () -> Array[String]
+
+    # Whether it looks better: faster on a timed metric, every timing
+    # cleared, and worse on nothing.
+    # @api private
+    def better?: () -> bool
+
+    # Whether it's to be measured again, to tell whether it improved.
+    # @api private
+    def improving?: (Integer checks) -> bool
+
+    # Sets #improved: the timed metrics it was faster on in the first
+    # measurement and in each of +checks+ measurements again.
+    # @api private
+    def judge_improvement: (Integer checks) -> Array[String]
+
     # Whether its timings say slower: one is, and none says it isn't.
     # @api private
     def slower_in_time?: () -> bool
 
     # Whether it's to be measured again.
     # @api private
-    def confirming?: () -> bool
+    def confirming?: (Integer checks) -> bool
 
     # Keeps a measurement again as a confirmation, or sets it aside
     # where it's too close to call. Whether it was set aside.
     # @api private
-    def confirm: (Result again) -> bool
+    def confirm: (Result again, Integer checks) -> bool
 
     # Whether its peak memory grew by too much.
     # @api private

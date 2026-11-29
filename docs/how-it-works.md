@@ -69,7 +69,10 @@ never on noise, so that it can gate every pull request:
   when it lowered either. A `--jobs` or `--processes` you give is
   kept as it is.
 - **Measured again before failing.** Duel measures whatever looks
-  slower again from scratch, up to three times, in fresh processes. It
+  slower again from scratch, up to three times (`--regression-checks`),
+  in fresh processes, and every benchmark that does (unless
+  `--max-regression-checks` says fewer, when the rest fail on one
+  measurement). It
   fails only if every measurement finds the same metric worse. A
   measurement whose timings are all still too close to call neither
   confirms a slowdown nor clears it, so Duel measures once more in its
@@ -84,6 +87,19 @@ never on noise, so that it can gate every pull request:
   slower one, not only one in particular, so Duel measures once more
   before it fails, which keeps identical code from failing more often
   than it otherwise would.
+- **Faster, as surely as slower.** A benchmark that looks faster (a
+  timing's interval below 1 over its limit, with none of its timings
+  slower or too close to call, and nothing worse) is measured again too,
+  from scratch, three times (`--improvement-checks`), once whatever can
+  fail the run is done, for the first three that do, in the order they
+  ran (`--max-improvement-checks`): the rest stay the same, and the
+  report says how many it didn't measure again. Only if every
+  measurement finds it faster does the report say it improved: `💚` in
+  its heading, and by how much in view. A run that reaches its time
+  limit first measures nothing more, and says nothing improved that it
+  didn't measure again. A worker that won't start to measure it again
+  makes that measurement an error, so it didn't improve. An improvement
+  never changes whether a run passes.
 - **Exact counts.** Allocations (on CRuby), and any counted metric of
   your own, fail on any increase: one more allocation per two
   iterations. Each worker's count is its fewest in three rounds of a
