@@ -27,6 +27,8 @@ makes their code slower fails CI.
   a generic OAuth strategy for OmniAuth
 - [omniauth/omniauth-oauth2](https://github.com/omniauth/omniauth-oauth2):
   an abstract OAuth2 strategy for OmniAuth
+- [puma/puma](https://github.com/puma/puma): a fast, concurrent web
+  server for Ruby and Rack
 - [sferik/buftok](https://github.com/sferik/buftok): extracts
   token-delimited entities from a sequence of arbitrary inputs
 - [sferik/multi_json](https://github.com/sferik/multi_json): a generic
