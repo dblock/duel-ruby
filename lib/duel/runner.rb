@@ -198,6 +198,10 @@ module Duel
     # and none failed.
     def passed?(results) = results.all?(&:passed?) && regressed_across.empty?
 
+    # Whether a benchmark got faster (see Result#improved), which only a
+    # run that passed measures again to say.
+    def faster?(results) = results.any? { |result| result.improved.any? }
+
     def regressed_across = @across.select { |_, v| v["confirmed"] }.keys
 
     # What a run cut short at its time limit left undone (see #cut_short),

@@ -48,10 +48,17 @@ module Duel
     # DUEL_PASSED): on GitLab CI, a dotenv report, for the jobs after.
     OUTPUT = "DUEL_OUTPUT"
 
-    # The statuses (as the JSON report has them) that the workflow
-    # comments on, by when it does (Config#comment, but :never, which
-    # comments on none).
-    COMMENTED = {always: %w[passed failed nothing_to_compare error], results: %w[passed failed error], failures: %w[failed error]}.freeze #: Hash[Config::comment, Array[String]]
+    # The statuses (as the JSON report has them, and faster, for a run
+    # that passed with a benchmark faster) that the workflow comments on,
+    # by when it does (Config#comment, but :never, which comments on
+    # none).
+    COMMENTED = {
+      always: %w[passed faster failed nothing_to_compare error],
+      results: %w[passed faster failed error],
+      changes: %w[faster failed error],
+      failures: %w[failed error],
+      improvements: %w[faster]
+    }.freeze #: Hash[Config::comment, Array[String]]
 
     # A run's status (as the JSON report has it) as the comment's marker
     # has it: passed, failed (or couldn't compare), or neutral.
@@ -220,6 +227,7 @@ module Duel
       runner = Runner.new(config, settings, base_root, out: @out)
       results = runner.run
       passed = runner.passed?(results)
+      @faster = runner.faster?(results)
       status = passed ? 0 : slower(config)
       @passed = (baseline.passed_branch if (passed || accepted?(config)) && marks_passed?(config, settings))
       publish(
@@ -376,12 +384,15 @@ module Duel
     # comment says what the check doesn't. A regression the label
     # accepts (Config#accept_label) is commented on as a run that passed
     # would be: whoever added the label knows, so by default it posts
-    # only where the last comment's status isn't its own.
+    # only where the last comment's status isn't its own. One that passed
+    # with a benchmark faster is commented on as faster.
     def commenting(status)
       config = @config || Config.new
       return "none" if pushed? && !pull_requests_only?(config)
 
-      CLI.comment(config.comment, @accepted ? "passed" : status)
+      status = "passed" if @accepted
+      status = "faster" if @faster
+      CLI.comment(config.comment, status)
     end
 
     # Writes the reports of a run whose +status+ is the JSON report's
@@ -390,13 +401,15 @@ module Duel
     # names, and added to the job's summary on GitHub Actions
     # (STEP_SUMMARY). Each is only made if it's written. On GitHub
     # Actions, it also sets the step's outputs (STEP_OUTPUT) for the jobs
-    # that comment: +comment+, and +status+ as the comment's marker has
-    # it (MARKED), and for the job that marks a push passed, "passed",
-    # the branch that marks it (see #marks_passed?). Where DUEL_OUTPUT
-    # names a file (OUTPUT), it writes them there too, as variables.
+    # that comment: +comment+, +status+ as the comment's marker has it
+    # (MARKED), and "faster", true where the run passed with a benchmark
+    # faster (which the marker says instead of passed), and for the job
+    # that marks a push passed, "passed", the branch that marks it (see
+    # #marks_passed?). Where DUEL_OUTPUT names a file (OUTPUT), it writes
+    # them there too, as variables.
     def publish(status, markdown, json)
       comment = commenting(status)
-      outputs = "comment=#{comment}\nstatus=#{MARKED.fetch(status)}\n#{"passed=#{@passed}\n" if @passed}"
+      outputs = "comment=#{comment}\nstatus=#{MARKED.fetch(status)}\n#{"faster=true\n" if @faster}#{"passed=#{@passed}\n" if @passed}"
       step_output = variable(STEP_OUTPUT)
       File.write(step_output, outputs, mode: "a") if step_output
       output = variable(OUTPUT)

@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `c.comment = :changes` comments on a pull request when a benchmark
+  failed, Duel couldn't compare, or the run passed with a benchmark
+  faster, and `c.comment = :improvements` only when it passed with a
+  benchmark faster. A comment on a run that was faster is marked
+  `status=faster`, so once a pull request has one, the first run that
+  isn't faster anymore posts another, whatever `c.comment` says (but
+  `:never`), and the last comment is never stale. The Duel job has a
+  new output, `faster` (on GitLab CI, `DUEL_FASTER`), which the
+  workflows that `duel init` writes pass on to `duel comment`.
+
 ## [0.3.2] - 2026-12-02
 
 ### Added

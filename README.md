@@ -374,7 +374,8 @@ the pull request when a benchmark fails, or when Duel couldn't compare.
 After such a comment, the first run that passes posts one more, so the
 last comment is never stale. It never edits a comment, so the pull
 request keeps every report. To comment on every run, on every result
-but nothing to compare, or never, set
+but nothing to compare, on failures and on benchmarks that got faster,
+only on benchmarks that got faster, or never, set
 [`c.comment`](docs/configuration.md#choose-when-to-comment-on-a-pull-request)
 in `.duel.rb`. For more information, see
 [Comment on a pull request](docs/ci.md#comment-on-a-pull-request).

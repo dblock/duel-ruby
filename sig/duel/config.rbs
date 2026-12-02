@@ -15,7 +15,7 @@ module Duel
     type library = String | ^(String root) -> void | nil
 
     # When the workflow comments on a pull request (see #comment).
-    type comment = :always | :results | :failures | :never
+    type comment = :always | :results | :changes | :failures | :improvements | :never
 
     # Which runs a regression fails (see #fail_on).
     type fail_on = :every_run | :pull_requests
@@ -94,7 +94,7 @@ module Duel
     def ruby=: (ruby ruby) -> ruby
 
     # When the workflow comments on a pull request: :always, :results,
-    # :failures (the default) or :never.
+    # :changes, :failures (the default), :improvements or :never.
     attr_reader comment: comment
 
     # The values #comment takes.

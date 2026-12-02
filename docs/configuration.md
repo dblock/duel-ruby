@@ -82,7 +82,9 @@ The [GitHub Actions workflow](ci.md#comment-on-a-pull-request) that
 |---|---|
 | `:always` | On every run, whatever the outcome. |
 | `:results` | When the run passed or failed, but not when there was nothing to compare. |
+| `:changes` | When a benchmark failed, Duel couldn't compare, or the run passed with a benchmark faster. |
 | `:failures` | When a benchmark failed, or Duel couldn't compare. This is the default. |
+| `:improvements` | When the run passed with a benchmark faster. |
 | `:never` | Never. |
 
 ```ruby
@@ -94,16 +96,20 @@ end
 The workflow never edits a comment: each one is new, so the pull
 request keeps them all. Once the workflow has commented on a pull
 request, it also comments on a run that it otherwise wouldn't, except
-with `:never`, when the run's status (passed, failed, or nothing to
-compare) differs from its last comment's. So with `:failures`, after a
-comment that a benchmark failed, the first run that passes posts a
-comment saying so, and the runs after it post nothing. The last comment
-is never stale.
+with `:never`, when the run's status (passed, faster, failed, or
+nothing to compare) differs from its last comment's. A run that passed
+with a benchmark faster, as the report's `💚` heading says, has the
+status faster. So with `:failures`, after a comment that a benchmark
+failed, the first run that passes posts a comment saying so, and the
+runs after it post nothing. With `:improvements`, after a comment that
+a benchmark got faster, the first run that didn't, or that failed,
+posts one too, so a comment about a speedup that a later push gave
+back isn't the last word. The last comment is never stale.
 
 With `:never`, a regression still fails the check, because `duel` exits
 with a nonzero status, and the job's summary still has the report.
 
-`c.comment` takes only these four values: any other fails the run, and
+`c.comment` takes only these six values: any other fails the run, and
 says which values it takes.
 
 ## Fail only a pull request

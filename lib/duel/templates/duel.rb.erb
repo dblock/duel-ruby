@@ -35,8 +35,9 @@ Duel.configure do |c|
 <% end -%>
 
   # When the workflow comments on a pull request with the report: :always,
-  # :results (passed or failed), :failures (failed, or couldn't compare),
-  # or :never.
+  # :results (passed or failed), :changes (failed, couldn't compare, or
+  # faster), :failures (failed, or couldn't compare), :improvements
+  # (faster), or :never.
   # c.comment = :failures
 
   # Which runs a regression fails: :every_run, or :pull_requests, for a

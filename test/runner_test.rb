@@ -666,6 +666,7 @@ class RunnerTest < DuelTest
       results, out, runner = run_duel(workers)
 
       assert runner.passed?(results)
+      assert runner.faster?(results)
       assert_equal %w[cpu], results.first.improved
       assert_equal 3, results.first.rechecks.size
       assert_includes out, "\nMeasuring 1 benchmark that looked faster again, in fresh processes, up to 3 times each:\n" \
@@ -699,11 +700,24 @@ class RunnerTest < DuelTest
       results, out, runner = run_duel(workers)
 
       refute runner.passed?(results)
+      refute runner.faster?(results), "none measured again"
       assert_equal [[], %w[cpu]], results.map(&:regressed)
       assert_empty results.first.rechecks
       assert_empty results.first.improved
       refute_includes out, "looked faster"
       assert_includes out, "REGRESSION b"
+    end
+  end
+
+  # Faster where one benchmark is and another is the same.
+  def test_faster_at_one_benchmark
+    with_fake_workers do |workers|
+      workers.benchmark("a") { |side, n, _| {"timed" => {"cpu" => n * ((side == "baseline") ? 100_000 : 90_000)}, "counted" => {}, "heap" => 0} }
+      workers.benchmark("b")
+      results, _, runner = run_duel(workers)
+
+      assert_equal [%w[cpu], []], results.map(&:improved)
+      assert runner.faster?(results)
     end
   end
 

@@ -61,6 +61,8 @@ module Duel
     # The branch that marks the push passed (see Baseline#passed_branch),
     # where the run marks it.
     @passed: String?
+    # Whether the run passed with a benchmark faster.
+    @faster: bool?
     @note: String?
     @accepted: bool?
     # Why a run that failed passed anyway, for the JSON report.

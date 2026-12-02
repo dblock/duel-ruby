@@ -248,9 +248,9 @@ class ConfigTest < DuelTest
     assert_equal :results, config.comment
     error = assert_raises(Duel::Error) { config.comment = "never" }
 
-    assert_equal 'c.comment = "never": give :always, :results, :failures, :never', error.message
+    assert_equal 'c.comment = "never": give :always, :results, :changes, :failures, :improvements, :never', error.message
     assert_equal :results, config.comment, "unchanged"
-    assert_equal %i[always results failures never], Duel::Config::COMMENTS
+    assert_equal %i[always results changes failures improvements never], Duel::Config::COMMENTS
     assert_predicate Duel::Config::COMMENTS, :frozen?
   end
 

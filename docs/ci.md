@@ -54,11 +54,13 @@ jobs:
     name: Duel
     runs-on: ubuntu-latest
     # Whether to comment (post, change or none), the run's status (passed,
-    # failed or neutral), and the branch to mark a push passed on (or
-    # nothing), from Duel.
+    # failed or neutral), whether it passed with a benchmark faster (true,
+    # or nothing), and the branch to mark a push passed on (or nothing),
+    # from Duel.
     outputs:
       comment: ${{ steps.compare.outputs.comment }}
       status: ${{ steps.compare.outputs.status }}
+      faster: ${{ steps.compare.outputs.faster }}
       passed: ${{ steps.compare.outputs.passed }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -125,9 +127,10 @@ jobs:
           PR: ${{ github.event.pull_request.number }}
           COMMENT: ${{ steps.compare.outputs.comment }}
           STATUS: ${{ steps.compare.outputs.status }}
+          FASTER: ${{ steps.compare.outputs.faster }}
         run: |
           mkdir -p "$RUNNER_TEMP/duel"
-          printf 'pr=%s\ncomment=%s\nstatus=%s\n' "$PR" "$COMMENT" "$STATUS" > "$RUNNER_TEMP/duel/comment.env"
+          printf 'pr=%s\ncomment=%s\nstatus=%s\nfaster=%s\n' "$PR" "$COMMENT" "$STATUS" "$FASTER" > "$RUNNER_TEMP/duel/comment.env"
       # The report, for the comments.
       - name: Keep the report
         if: ${{ !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'push') }}
@@ -170,6 +173,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           DUEL_COMMENT: ${{ needs.duel.outputs.comment }}
           DUEL_STATUS: ${{ needs.duel.outputs.status }}
+          DUEL_FASTER: ${{ needs.duel.outputs.faster }}
         run: |
           gem install duel --version '0.3.2' --no-document
           duel comment --report "$RUNNER_TEMP/report" --commit "$GITHUB_SHA" --marker 'duel'
@@ -263,13 +267,15 @@ keeps every report that it posted. Once it posts one, it hides its
 earlier ones as outdated, which GitHub collapses, so the newest is the
 one in view. Each comment starts with a hidden
 marker that records the run's status: `<!-- duel status=passed -->`,
+`status=faster` (a run that passed with a benchmark faster),
 `status=failed` (a run that couldn't compare too), or `status=neutral`
 (nothing to compare). When a run's outcome wouldn't get a comment of
 its own, the workflow still posts one if it commented on the pull
 request before, and its last comment's status differs from this run's.
 With the default, after a comment that a benchmark failed, the first
 push that passes gets one comment saying so, and the pushes after it
-get none. So the last comment is never stale. A comment from Duel 0.1.0,
+get none. After a comment that a benchmark got faster, the first push
+that no longer is gets one too. So the last comment is never stale. A comment from Duel 0.1.0,
 whose marker has no status, counts as a comment with another status.
 
 The workflow finds its comments by the marker's start. For a project
@@ -278,9 +284,11 @@ such as `<!-- duel gems/parser status=failed -->`, so each of a
 monorepo's workflows has comments of its own.
 
 Duel decides, because it knows the outcome and reads `.duel.rb`. On
-GitHub Actions, the Compare step's `duel` sets two step outputs, which
-the Duel job passes on as its own: `comment`, and `status` (`passed`,
-`failed`, or `neutral`). `comment` is one of the following:
+GitHub Actions, the Compare step's `duel` sets step outputs, which the
+Duel job passes on as its own: `comment`, `status` (`passed`,
+`failed`, or `neutral`), and `faster` (`true` where the run passed with
+a benchmark faster, and otherwise nothing). `comment` is one of the
+following:
 
 | `comment` | What the Perf comment workflow does |
 |---|---|
@@ -291,7 +299,7 @@ the Duel job passes on as its own: `comment`, and `status` (`passed`,
 The Duel job runs the pull request's code, its benchmarks included, so
 it only reads (`contents: read`). It keeps the report as an artifact
 for a day, with a file, `comment.env`, that says what Duel decided:
-the pull request's number, `comment`, and `status`. A second workflow,
+the pull request's number, `comment`, `status`, and `faster`. A second workflow,
 `.github/workflows/perf-comment.yml`, posts the report. It runs when
 the Perf workflow completes (`workflow_run`), with your repository's
 own copy of the workflow and a token that can write, so a pull request
@@ -886,7 +894,7 @@ and the job lets that fail (`allow_failure: exit_codes: [3]`), so the
 pipeline shows a warning, not a failure.
 
 The Duel job writes what it decided to a dotenv report (`DUEL_OUTPUT`):
-`DUEL_COMMENT`, `DUEL_STATUS`, and `DUEL_PASSED`. The jobs after it act
+`DUEL_COMMENT`, `DUEL_STATUS`, `DUEL_FASTER`, and `DUEL_PASSED`. The jobs after it act
 on them. They check nothing out and run none of the code. GitLab's own
 job token can't comment, so they need project access tokens, in masked
 CI/CD variables. Without them, the jobs don't run, and the Duel job's
@@ -903,8 +911,8 @@ log and its `duel.md` artifact have the report.
 
 The comment on a merge request comes from `duel comment`, on GitLab CI,
 installed from RubyGems in a `ruby:slim` image, as on GitHub, so a fix
-to it comes with a release of Duel. It trusts only a `DUEL_COMMENT` and
-a `DUEL_STATUS` that Duel says, and comments only if the merge
+to it comes with a release of Duel. It trusts only a `DUEL_COMMENT`, a
+`DUEL_STATUS` and a `DUEL_FASTER` that Duel says, and comments only if the merge
 request's head is still the one the pipeline compared. In a merged
 results pipeline, the report names the merge request's own commit,
 "merged with `main`", as it does on GitHub.

@@ -12,8 +12,10 @@ module Duel
   # anything in what it kept (the report's directory), so it trusts only
   # what Duel could have said there: the pull request's number, if it
   # names the pull request whose head the run compared, and a comment
-  # (post or change: see CLI.comment) and a status (see CLI::MARKED) that
-  # Duel says. The report itself is the comment, as Markdown. It never
+  # (post or change: see CLI.comment), a status (see CLI::MARKED), and
+  # whether it was faster, that Duel says. A comment's marker says a
+  # status: passed, faster (one that passed, and was faster), failed or
+  # neutral. The report itself is the comment, as Markdown. It never
   # edits or deletes a comment: once it has posted one, it hides Duel's
   # earlier ones that aren't hidden yet as outdated, which GitHub
   # collapses, so the newest is the one in view. It talks to GitHub with
@@ -21,7 +23,7 @@ module Duel
   #
   # On GitLab CI (GITLAB_CI), it's what the GitLab CI jobs' comment job
   # runs, on a merge request: what Duel said is the Duel job's dotenv
-  # report's (DUEL_COMMENT and DUEL_STATUS), it talks to GitLab's API
+  # report's (DUEL_COMMENT, DUEL_STATUS and DUEL_FASTER), it talks to GitLab's API
   # (CI_API_V4_URL) with DUEL_COMMENT_TOKEN, and it hides nothing, as only
   # a Developer can resolve a thread, and a merge request's token is a
   # Reporter's. With --commit, it signs in with DUEL_TOKEN.
@@ -34,19 +36,23 @@ module Duel
       "Comments on a pull request with the report a Perf run kept in DIR, when Duel said to, and only if the pull\n" \
       "request's head is still SHA: what the Perf comment workflow runs (or on GitLab CI, where GITLAB_CI is set,\n" \
       "on a merge request, with DUEL_COMMENT_TOKEN: the comment job). With --commit, on the pushed commit SHA, as\n" \
-      "DUEL_COMMENT and DUEL_STATUS say: what the Comment on the commit job runs.\n\n"
+      "DUEL_COMMENT, DUEL_STATUS and DUEL_FASTER say: what the Comment on the commit job runs.\n\n"
 
     # Where GitLab CI has what Duel said (comment.env's, on GitHub): the
     # merge request's, and the Duel job's dotenv report's.
-    GITLAB = {"pr" => "CI_MERGE_REQUEST_IID", "comment" => "DUEL_COMMENT", "status" => "DUEL_STATUS"}.freeze
+    GITLAB = {"pr" => "CI_MERGE_REQUEST_IID", "comment" => "DUEL_COMMENT", "status" => "DUEL_STATUS", "faster" => "DUEL_FASTER"}.freeze
 
     # What Duel says in comment.env, as each line must have it.
-    SAID = {"pr" => /\A[0-9]+\z/, "comment" => /\A(?:post|change)\z/, "status" => /\A(?:passed|failed|neutral)\z/}.freeze
+    SAID = {"pr" => /\A[0-9]+\z/, "comment" => /\A(?:post|change)\z/, "status" => /\A(?:passed|failed|neutral)\z/, "faster" => /\Atrue\z/}.freeze
 
     # The characters a comment of reports has room for (GitHub takes
     # 65,536, the marker and the names' headings among them), which each
     # report's cut to its share of.
     ROOM = 65_000
+
+    # The statuses of a run that passed, as a comment's marker says them
+    # (see #marked).
+    PASSED = %w[passed faster].freeze
 
     # A report's, in a comment of them, where its Duel job failed before
     # it compared.
@@ -121,7 +127,7 @@ module Duel
     # Duel said to, and the pull request's head is still the run's.
     def comment(dir)
       reports = reports(dir)
-      pr, mode, status = SAID.keys.map { |name| merged(name, reports.map { |report| said(name, report) }) }
+      pr, mode, status = %w[pr comment status].map { |name| merged(name, reports.map { |report| marked(said(name, report), said("faster", report)) }) }
       return quiet("Duel said not to") unless pr && mode && status
 
       head = (gitlab? ? merge_request(pr)&.fetch("sha") : gh("repos/#{repository}/pulls/#{pr}", "--jq", ".head.sha")&.chomp) or return 1
@@ -140,13 +146,15 @@ module Duel
     end
 
     # Comments on the pushed commit +sha+ with the report in +dir+, where
-    # Duel said to (DUEL_COMMENT and DUEL_STATUS, the Duel job's outputs):
+    # Duel said to (DUEL_COMMENT, DUEL_STATUS and DUEL_FASTER, the Duel
+    # job's outputs):
     # a new comment, which notifies its author, where it says to post, and
     # otherwise only where the last comment's status isn't this run's.
     # Its last comment is the last one on any commit (on GitLab, on the
     # commit before, CI_COMMIT_BEFORE_SHA).
     def commit_comment(dir, sha)
-      mode, status = %w[comment status].map { |name| @env[GITLAB.fetch(name)].to_s[SAID.fetch(name)] }
+      mode, status, faster = %w[comment status faster].map { |name| @env[GITLAB.fetch(name)].to_s[SAID.fetch(name)] }
+      status = marked(status, faster)
       return quiet("Duel said not to") unless mode && status
 
       report = File.join(dir, "duel.md")
@@ -207,8 +215,8 @@ module Duel
     # What +values+, each report's, say together for +name+: the pull
     # request, where every one that names one names the same; a post, if
     # any says to (or else a change); and a status, failed if any failed,
-    # passed if every one passed, and otherwise neutral. Nil where none
-    # says it.
+    # where every one passed, faster if any was, or else passed, and
+    # otherwise neutral. Nil where none says it.
     def merged(name, values)
       said = values.compact
       return if said.empty?
@@ -218,10 +226,17 @@ module Duel
       when "comment" then said.max # (post, where any says to)
       else
         return "failed" if said.include?("failed")
+        return "neutral" unless values.all? { |status| PASSED.include?(status) }
 
-        values.all?("passed") ? "passed" : "neutral"
+        said.include?("faster") ? "faster" : "passed"
       end
     end
+
+    # The status a comment's marker says, of a run whose +status+ and
+    # +faster+ are what Duel said (SAID's): faster for one that passed and
+    # was faster, and otherwise its status (or nil, where Duel didn't say).
+    # (Anything else Duel said, such as the pull request, is as it is.)
+    def marked(status, faster) = (status == "passed" && faster) ? "faster" : status
 
     # The comment's Markdown: the report's, or for more than one, each
     # under its name (its directory's, after duel-report-, or Duel, for

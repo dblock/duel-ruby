@@ -16,6 +16,9 @@ module Duel
     # The characters a comment of reports has room for.
     ROOM: Integer
 
+    # The statuses of a run that passed, as a comment's marker says them.
+    PASSED: Array[String]
+
     # A report's, in a comment of them, where its Duel job failed first.
     NONE: String
 
@@ -62,6 +65,10 @@ module Duel
 
     # What each report's +values+ say together for +name+, or nil.
     def merged: (String name, Array[String?] values) -> String?
+
+    # The status a comment's marker says, of a run's status and whether it
+    # was faster.
+    def marked: (String? status, String? faster) -> String?
 
     # The comment's Markdown, of +reports+.
     def body: (Array[String] reports) -> String

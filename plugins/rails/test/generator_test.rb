@@ -48,7 +48,8 @@ class GeneratorTest < PluginTest
   # fails, the label that accepts one, and what a push is compared
   # with, the defaults shown.
   ENDING = "\n  # When the workflow comments on a pull request with the report: :always,\n" \
-    "  # :results (passed or failed), :failures (failed, or couldn't compare),\n  # or :never.\n  # c.comment = :failures\n" \
+    "  # :results (passed or failed), :changes (failed, couldn't compare, or\n" \
+    "  # faster), :failures (failed, or couldn't compare), :improvements\n  # (faster), or :never.\n  # c.comment = :failures\n" \
     "\n  # Which runs a regression fails: :every_run, or :pull_requests, for a\n" \
     "  # project where people push to main directly (on GitHub Actions, another\n" \
     "  # run warns and passes, and a pushed commit gets the comment instead,\n" \
@@ -196,7 +197,7 @@ class GeneratorTest < PluginTest
     duel = YAML.safe_load(workflow).dig("jobs", "duel")
 
     assert_equal({"comment" => "${{ steps.compare.outputs.comment }}", "status" => "${{ steps.compare.outputs.status }}",
-                  "passed" => "${{ steps.compare.outputs.passed }}"}, duel.fetch("outputs"))
+                  "faster" => "${{ steps.compare.outputs.faster }}", "passed" => "${{ steps.compare.outputs.passed }}"}, duel.fetch("outputs"))
     assert_equal own("perf.yml")[/^concurrency:\n.*?^\n/m],
       workflow[/^concurrency:\n.*?^\n/m], "Duel's own"
     assert_equal own("perf.yml")[/^      - name: Say whether to comment\n.*?^      - name: Keep/m],

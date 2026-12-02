@@ -186,6 +186,22 @@ class CommentTest < DuelTest
     assert_equal [0, []], comment(nil), "not a file"
   end
 
+  # A run that passed with a benchmark faster (faster=true, which it
+  # trusts only as Duel says it, and only where the run passed) is marked
+  # faster, so a change after one that wasn't posts, and one after one
+  # that was too doesn't.
+  def test_a_run_faster
+    faster = "pr=12\ncomment=change\nstatus=passed\nfaster=true\n"
+
+    assert_equal ["<!-- duel status=faster -->\n**Slower**, says @someone\n"], posted(comment(faster, listed: [ours("A", "<!-- duel status=passed -->")]).last)
+    assert_empty posted(comment(faster, listed: [ours("A", "<!-- duel status=faster -->")]).last), "the same as the last"
+    assert_equal "duel comment: no comment (the last comment says faster already)\n", @out.string
+    assert_equal 1, posted(comment("pr=12\ncomment=change\nstatus=passed\n", listed: [ours("A", "<!-- duel status=faster -->")]).last).size, "no longer"
+    assert_equal "<!-- duel status=failed -->\n", posted(comment("pr=12\ncomment=post\nstatus=failed\nfaster=true\n").last).first.lines.first
+    assert_equal "<!-- duel status=passed -->\n", posted(comment("pr=12\ncomment=post\nstatus=passed\nfaster=yes\n").last).first.lines.first
+    assert_equal "<!-- duel status=passed -->\n", posted(comment("pr=12\ncomment=post\nstatus=passed\nfaster=true -->\n").last).first.lines.first
+  end
+
   # Writes a report of the Perf run's, in a directory of its own named
   # +name+, as the reusable Perf comment workflow gets them: +said+
   # (comment.env) and +markdown+ (duel.md), where they're not nil.
@@ -213,8 +229,8 @@ class CommentTest < DuelTest
 
   # Together, they say what the most of them says: the pull request each
   # names (but none where they name two), a post if any says to (or a
-  # change if any does), and failed if any failed, passed if all passed,
-  # and neutral otherwise.
+  # change if any does), and failed if any failed, where all passed,
+  # faster if any was, or else passed, and neutral otherwise.
   def test_what_the_reports_say_together
     said = lambda do |*each|
       FileUtils.rm_rf(report)
@@ -226,6 +242,10 @@ class CommentTest < DuelTest
     assert_equal "<!-- duel status=neutral -->\n", said.call("pr=12\ncomment=post\nstatus=passed\n", "pr=12\n"), "one said nothing"
     assert_equal "<!-- duel status=neutral -->\n", said.call("pr=12\ncomment=post\nstatus=passed\n", nil), "one has no comment.env"
     assert_equal "<!-- duel status=passed -->\n", said.call("pr=12\ncomment=post\nstatus=passed\n", "comment=change\nstatus=passed\n")
+    assert_equal "<!-- duel status=faster -->\n", said.call("pr=12\ncomment=post\nstatus=passed\n", "status=passed\nfaster=true\n")
+    assert_equal "<!-- duel status=faster -->\n", said.call("pr=12\ncomment=post\nstatus=passed\nfaster=true\n", "status=passed\nfaster=true\n")
+    assert_equal "<!-- duel status=neutral -->\n", said.call("pr=12\ncomment=post\nstatus=passed\nfaster=true\n", "status=neutral\n")
+    assert_equal "<!-- duel status=failed -->\n", said.call("pr=12\ncomment=post\nstatus=passed\nfaster=true\n", "status=failed\n")
     assert_equal "<!-- duel status=failed -->\n", said.call("pr=12\nstatus=neutral\n", "pr=12\ncomment=post\nstatus=failed\n")
     assert_nil said.call("pr=12\ncomment=post\nstatus=failed\n", "pr=13\ncomment=post\nstatus=failed\n"), "two pull requests"
     assert_nil said.call("pr=12\nstatus=failed\n", "pr=12\nstatus=failed\n"), "neither says to comment"
@@ -393,6 +413,27 @@ class CommentTest < DuelTest
     assert_equal 0, command.run, "none said"
   end
 
+  # DUEL_FASTER marks a pushed commit's comment faster, as comment.env
+  # does a pull request's.
+  def test_a_commit_comment_on_a_run_faster
+    changed = {"DUEL_COMMENT" => "change", "DUEL_STATUS" => "passed"}
+    faster = changed.merge("DUEL_FASTER" => "true")
+
+    assert_equal ["<!-- duel status=faster -->\n**Slower**\n"], posted(commit_comment(faster, listed: ["<!-- duel status=passed -->"]).last)
+    assert_empty posted(commit_comment(faster, listed: ["<!-- duel status=faster -->"]).last), "faster already"
+    assert_empty posted(commit_comment(changed.merge("DUEL_FASTER" => "1"), listed: ["<!-- duel status=passed -->"]).last), "not as Duel says it"
+  end
+
+  # DUEL_FASTER marks a merge request's note faster, as on GitHub.
+  def test_a_gitlab_run_faster
+    _, calls = gitlab_comment(env: {"DUEL_STATUS" => "passed", "DUEL_FASTER" => "true"})
+
+    assert_equal({"body" => "<!-- duel status=faster -->\n**Slower**\n"}, calls.last.last)
+    _, calls = gitlab_comment(env: {"DUEL_STATUS" => "passed", "DUEL_FASTER" => "false"})
+
+    assert_equal({"body" => "<!-- duel status=passed -->\n**Slower**\n"}, calls.last.last)
+  end
+
   # change: a note only where the last of the token's own had another
   # status, through every page of the notes, and others' don't count.
   def test_a_gitlab_change
@@ -558,7 +599,7 @@ class CommentTest < DuelTest
       Comments on a pull request with the report a Perf run kept in DIR, when Duel said to, and only if the pull
       request's head is still SHA: what the Perf comment workflow runs (or on GitLab CI, where GITLAB_CI is set,
       on a merge request, with DUEL_COMMENT_TOKEN: the comment job). With --commit, on the pushed commit SHA, as
-      DUEL_COMMENT and DUEL_STATUS say: what the Comment on the commit job runs.
+      DUEL_COMMENT, DUEL_STATUS and DUEL_FASTER say: what the Comment on the commit job runs.
 
               --report DIR                 The directory of the Perf run's report (duel.md and comment.env), or of its reports (duel-report*/)
               --head SHA                   The commit the run compared, the pull request's head

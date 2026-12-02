@@ -30,6 +30,7 @@
           GH_TOKEN: ${{ github.token }}
           DUEL_COMMENT: ${{ needs.duel.outputs.comment }}
           DUEL_STATUS: ${{ needs.duel.outputs.status }}
+          DUEL_FASTER: ${{ needs.duel.outputs.faster }}
 <% if reusable? -%>
           # (duel, or for a project in a subdirectory, duel and its path.)
           MARKER: ${{ inputs.working-directory == '.' && 'duel' || format('duel {0}', inputs.working-directory) }}

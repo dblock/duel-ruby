@@ -128,23 +128,28 @@ module Duel
     # - :always, on every run
     # - :results, when a run passed or failed, but not with nothing
     #   compared
+    # - :changes, when a run failed, couldn't compare, or passed with a
+    #   benchmark faster (see Result#improved)
     # - :failures (the default), only when a run failed or couldn't
     #   compare
+    # - :improvements, only when a run passed with a benchmark faster
     # - :never
     #
     # It never edits a comment: each is a new one, so the pull request
     # keeps them all. Once it has commented, a run that it wouldn't
-    # comment on still does, but :never's, when its status differs from
-    # the last comment's, so the last comment is never stale: after a
-    # failure, the first run that passes says so. A regression that
-    # #accept_label accepts counts as a run that passed. Duel tells the
-    # workflow which to do (see CLI.comment).
+    # comment on still does, but :never's, when its status (passed,
+    # faster, failed, or nothing to compare) differs from the last
+    # comment's, so the last comment is never stale: after a failure, the
+    # first run that passes says so, and after a run that was faster, the
+    # first that isn't. A regression that #accept_label accepts counts
+    # as a run that passed. Duel tells the workflow which to do (see
+    # CLI.comment).
     #
     #   c.comment = :results
     attr_reader :comment
 
     # The values #comment takes.
-    COMMENTS = %i[always results failures never].freeze #: Array[comment]
+    COMMENTS = %i[always results changes failures improvements never].freeze #: Array[comment]
 
     def comment=(mode)
       @comment = Config.one_of(:comment, mode, COMMENTS)

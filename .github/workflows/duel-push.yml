@@ -22,6 +22,10 @@ on:
         description: The run's status (passed, failed or neutral), or nothing, as duel.yml's status output says
         type: string
         default: ""
+      faster:
+        description: true where the run passed with a benchmark faster, or nothing, as duel.yml's faster output says
+        type: string
+        default: ""
       passed:
         description: The branch to mark the push passed on, or nothing, as duel.yml's passed output says
         type: string
@@ -78,6 +82,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           DUEL_COMMENT: ${{ inputs.comment }}
           DUEL_STATUS: ${{ inputs.status }}
+          DUEL_FASTER: ${{ inputs.faster }}
           # (duel, or for a project in a subdirectory, duel and its path.)
           MARKER: ${{ inputs.working-directory == '.' && 'duel' || format('duel {0}', inputs.working-directory) }}
         run: |

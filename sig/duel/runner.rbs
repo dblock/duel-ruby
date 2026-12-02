@@ -181,6 +181,9 @@ module Duel
     # Whether nothing got slower, and none failed.
     def passed?: (Array[Result] results) -> bool
 
+    # Whether a benchmark got faster.
+    def faster?: (Array[Result] results) -> bool
+
     def regressed_across: () -> Array[String]
 
     # What a run cut short at its time limit left undone, or nil.

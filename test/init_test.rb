@@ -85,7 +85,8 @@ class InitTest < DuelTest
   # fails, the label that accepts one, and what a push is compared with,
   # the defaults shown.
   ENDING = "\n  # When the workflow comments on a pull request with the report: :always,\n" \
-    "  # :results (passed or failed), :failures (failed, or couldn't compare),\n  # or :never.\n  # c.comment = :failures\n" \
+    "  # :results (passed or failed), :changes (failed, couldn't compare, or\n" \
+    "  # faster), :failures (failed, or couldn't compare), :improvements\n  # (faster), or :never.\n  # c.comment = :failures\n" \
     "\n  # Which runs a regression fails: :every_run, or :pull_requests, for a\n" \
     "  # project where people push to main directly (on GitHub Actions, another\n" \
     "  # run warns and passes, and a pushed commit gets the comment instead,\n" \
@@ -249,15 +250,18 @@ class InitTest < DuelTest
     assert_equal({"name" => "duel-report", "path" => "${{ runner.temp }}/duel/", "if-no-files-found" => "ignore", "retention-days" => 1},
       duel.fetch("steps").last.fetch("with"))
     assert_equal({"comment" => "${{ steps.compare.outputs.comment }}", "status" => "${{ steps.compare.outputs.status }}",
-                  "passed" => "${{ steps.compare.outputs.passed }}"}, duel.fetch("outputs"))
+                  "faster" => "${{ steps.compare.outputs.faster }}", "passed" => "${{ steps.compare.outputs.passed }}"}, duel.fetch("outputs"))
     assert_equal "compare", duel.fetch("steps").find { |step| step["name"] == "Compare" }.fetch("id")
     assert_equal "bundle exec duel --markdown \"$RUNNER_TEMP/duel/duel.md\"", duel.fetch("steps").find { |step| step["name"] == "Compare" }.fetch("run")
     assert_equal ["${{ !cancelled() && github.event_name == 'pull_request' }}", {"PR" => "${{ github.event.pull_request.number }}",
-                                                                                 "COMMENT" => "${{ steps.compare.outputs.comment }}", "STATUS" => "${{ steps.compare.outputs.status }}"}], said.values_at("if", "env")
+                                                                                 "COMMENT" => "${{ steps.compare.outputs.comment }}", "STATUS" => "${{ steps.compare.outputs.status }}",
+                                                                                 "FASTER" => "${{ steps.compare.outputs.faster }}"}], said.values_at("if", "env")
     env = {"PR" => "12", "COMMENT" => "post", "STATUS" => "failed", "RUNNER_TEMP" => tmpdir}
 
     assert shell(env, said.fetch("run"))
-    assert_equal "pr=12\ncomment=post\nstatus=failed\n", File.read(File.join(tmpdir, "duel", "comment.env"))
+    assert_equal "pr=12\ncomment=post\nstatus=failed\nfaster=\n", File.read(File.join(tmpdir, "duel", "comment.env"))
+    assert shell(env.merge("STATUS" => "passed", "FASTER" => "true"), said.fetch("run"))
+    assert_equal "pr=12\ncomment=post\nstatus=passed\nfaster=true\n", File.read(File.join(tmpdir, "duel", "comment.env"))
   end
 
   # A pull request's newer push cancels its run, and every other run runs
@@ -555,7 +559,8 @@ class InitTest < DuelTest
       "needs.duel.outputs.comment == 'change') }}", comment.fetch("if")
     get, ruby, post = comment.fetch("steps")
 
-    assert_equal({"GH_TOKEN" => "${{ github.token }}", "DUEL_COMMENT" => "${{ needs.duel.outputs.comment }}", "DUEL_STATUS" => "${{ needs.duel.outputs.status }}"},
+    assert_equal({"GH_TOKEN" => "${{ github.token }}", "DUEL_COMMENT" => "${{ needs.duel.outputs.comment }}", "DUEL_STATUS" => "${{ needs.duel.outputs.status }}",
+                  "DUEL_FASTER" => "${{ needs.duel.outputs.faster }}"},
       post.fetch("env"))
     assert_equal [SETUP_RUBY, ["steps.report.outcome == 'success'"] * 2], [ruby.fetch("uses"), [ruby, post].map { |step| step.fetch("if") }]
     assert_equal "gem install duel --version '#{Duel::VERSION}' --no-document\nduel comment --report \"$RUNNER_TEMP/report\" --commit \"$GITHUB_SHA\" --marker 'duel'\n", post.fetch("run"),
@@ -1276,7 +1281,7 @@ class InitTest < DuelTest
     push = YAML.safe_load(content)
     jobs = push.fetch("jobs")
 
-    assert_equal %w[comment status passed result working-directory report badge], push.dig(true, "workflow_call", "inputs").keys
+    assert_equal %w[comment status faster passed result working-directory report badge], push.dig(true, "workflow_call", "inputs").keys
     assert push.dig(true, "workflow_call", "inputs", "result", "required"), "how the Duel job ended, for the badge"
     assert_equal %w[commit-comment passed badge], jobs.keys
     assert_equal [false, false, "inputs.badge"], jobs.values.map { |job| job.fetch("if")[/inputs\.badge/] || job.key?("needs") }
@@ -1336,7 +1341,7 @@ class InitTest < DuelTest
     assert_equal "${{ inputs.submodules }}", job.dig("steps", 0, "with", "submodules")
     assert_equal [named, named], [job.fetch("steps").find { |step| step["name"] == "Keep the report" }.dig("with", "name"),
       push.dig("jobs", "commit-comment", "steps", 0, "with", "name")]
-    assert_equal(%w[comment status passed].to_h { |name| [name, "${{ jobs.duel.outputs.#{name} }}"] },
+    assert_equal(%w[comment status faster passed].to_h { |name| [name, "${{ jobs.duel.outputs.#{name} }}"] },
       perf.dig(true, "workflow_call", "outputs").transform_values { |output| output.fetch("value") })
     assert_equal({"pattern" => "duel-report*"}, comment.dig("jobs", "comment", "steps", 0, "with").slice("pattern", "name"))
   end
@@ -1362,7 +1367,7 @@ class InitTest < DuelTest
     assert_equal({"ruby-version" => ruby_version}, job.fetch("with"), "nothing of .duel.rb's: Duel reads it")
     assert_equal ["sferik/duel-ruby/.github/workflows/duel-push.yml@v#{Duel::VERSION}", "duel", "${{ !cancelled() && github.event_name == 'push' }}",
       {"contents" => "write"}], push.values_at("uses", "needs", "if", "permissions")
-    assert_equal(%w[comment status passed].to_h { |name| [name, "${{ needs.duel.outputs.#{name} }}"] }.merge("result" => "${{ needs.duel.result }}"),
+    assert_equal(%w[comment status faster passed].to_h { |name| [name, "${{ needs.duel.outputs.#{name} }}"] }.merge("result" => "${{ needs.duel.result }}"),
       push.fetch("with"), "what the Duel job said, and how it ended")
     assert_equal %w[pull_request merge_group push schedule workflow_dispatch], perf.fetch(true).keys
     assert perf.key?("concurrency")

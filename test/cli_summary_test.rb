@@ -18,13 +18,14 @@ class CLISummaryTest < DuelTest
   # The JSON report written.
   def written = JSON.parse(File.read(json))
 
-  # A run against a directory, with the runner (+passed+ or not), the
-  # Summary and the JSONReport faked: the Summary's arguments go in
-  # @summarized, and the JSONReport's in @reported.
-  def run_faked(*argv, passed: true, env: {})
+  # A run against a directory, with the runner (+passed+ or not, and
+  # +faster+ or not), the Summary and the JSONReport faked: the Summary's
+  # arguments go in @summarized, and the JSONReport's in @reported.
+  def run_faked(*argv, passed: true, faster: false, env: {})
     runner = Object.new
     runner.define_singleton_method(:run) { [:results] }
     runner.define_singleton_method(:passed?) { |_| passed }
+    runner.define_singleton_method(:faster?) { |results| results == [:results] && faster }
     @summarized = summarized = []
     made = Object.new
     made.define_singleton_method(:markdown) { "MARKDOWN\n" }
@@ -48,7 +49,7 @@ class CLISummaryTest < DuelTest
     runner, results, options = @reported.first
 
     assert_equal [:results], results
-    assert_equal %i[passed? run], runner.singleton_methods.sort
+    assert_equal %i[faster? passed? run], runner.singleton_methods.sort
     assert_equal [1, File.join(tmpdir, "base")], [options.fetch(:exit), options.fetch(:settings).base_dir]
     base = {"ref" => nil, "commit" => nil, "root" => File.join(tmpdir, "base")}
 
@@ -65,7 +66,7 @@ class CLISummaryTest < DuelTest
     runner, results, options = @summarized.first
 
     assert_equal [:results], results
-    assert_equal %i[passed? run], runner.singleton_methods.sort
+    assert_equal %i[faster? passed? run], runner.singleton_methods.sort
     assert_equal File.join(tmpdir, "base"), options.fetch(:settings).base_dir
     assert_equal ["`#{File.join(tmpdir, "base")}`", "`#{Dir.chdir(tmpdir) { Dir.pwd }}`"], options.values_at(:baseline, :candidate),
       "directories, as code"
@@ -164,15 +165,16 @@ class CLISummaryTest < DuelTest
     refute_path_exists json, "not for a command line that isn't valid"
   end
 
-  # Whether the workflow comments, by when it does and the run's status:
-  # a new comment, one only if the last it posted had another status, or
-  # none.
+  # Whether the workflow comments, by when it does and the run's status
+  # (or faster, for one that passed with a benchmark faster): a new
+  # comment, one only if the last it posted had another status, or none.
   def test_whether_to_comment
-    statuses = %w[passed failed nothing_to_compare error]
+    statuses = %w[passed faster failed nothing_to_compare error]
     decided = Duel::Config::COMMENTS.to_h { |mode| [mode, statuses.map { |status| Duel::CLI.comment(mode, status) }] }
 
-    assert_equal({always: %w[post post post post], results: %w[post post change post], failures: %w[change post change post],
-                  never: %w[none none none none]}, decided)
+    assert_equal({always: %w[post post post post post], results: %w[post post post change post], changes: %w[change post post change post],
+                  failures: %w[change change post change post], improvements: %w[change post change change change],
+                  never: %w[none none none none none]}, decided)
     assert_equal({"passed" => "passed", "failed" => "failed", "error" => "failed", "nothing_to_compare" => "neutral"}, Duel::CLI::MARKED)
     assert_predicate Duel::CLI::COMMENTED, :frozen?
     assert_predicate Duel::CLI::MARKED, :frozen?
@@ -224,6 +226,30 @@ class CLISummaryTest < DuelTest
     run_faked(env: {"GITHUB_OUTPUT" => ""})
 
     assert_equal "comment=none\nstatus=failed\ncomment=post\nstatus=failed\n", File.read(output), "nowhere: not on GitHub Actions"
+  end
+
+  # A run that passed with a benchmark faster says so, and is commented
+  # on as faster, so a comment that says it was is never left as the
+  # last one when it isn't anymore.
+  def test_the_step_outputs_of_a_run_faster
+    output = File.join(tmpdir, "output")
+    outputs = lambda do |**options|
+      File.write(output, "")
+      run_faked(**options, env: {"GITHUB_OUTPUT" => output})
+      File.read(output)
+    end
+
+    assert_equal "comment=change\nstatus=passed\nfaster=true\n", outputs.call(faster: true), "by default, as it changes"
+    assert_equal "comment=change\nstatus=passed\n", outputs.call
+    configure("c.comment = :changes")
+
+    assert_equal "comment=post\nstatus=passed\nfaster=true\n", outputs.call(faster: true)
+    assert_equal "comment=change\nstatus=passed\n", outputs.call
+    assert_equal "comment=post\nstatus=failed\n", outputs.call(passed: false)
+    configure("c.comment = :improvements")
+
+    assert_equal "comment=post\nstatus=passed\nfaster=true\n", outputs.call(faster: true)
+    assert_equal "comment=change\nstatus=failed\n", outputs.call(passed: false)
   end
 
   # Where only a pull request fails (c.fail_on), a
@@ -298,10 +324,10 @@ class CLISummaryTest < DuelTest
   def test_on_gitlab
     output = File.join(tmpdir, "duel.env")
     configure("c.fail_on = :pull_requests")
-    gitlab = lambda do |source, *argv, passed: false, env: {}|
+    gitlab = lambda do |source, *argv, passed: false, faster: false, env: {}|
       File.write(output, "")
       File.write(output, "BEFORE=1\n") if env.key?("BEFORE")
-      exit = run_faked(*argv, passed: passed,
+      exit = run_faked(*argv, passed: passed, faster: faster,
         env: {"GITLAB_CI" => "true", "CI_PIPELINE_SOURCE" => source, "DUEL_OUTPUT" => output}.merge(env))
       [exit, File.read(output), @out.string.lines.grep(/slower, but/).join]
     end
@@ -311,6 +337,7 @@ class CLISummaryTest < DuelTest
     assert_equal [3, "DUEL_COMMENT=post\nDUEL_STATUS=failed\n", warned], gitlab.call("push")
     assert_equal [3, "DUEL_COMMENT=post\nDUEL_STATUS=failed\n", warned.sub("push", "schedule")], gitlab.call("schedule")
     assert_equal [0, "DUEL_COMMENT=change\nDUEL_STATUS=passed\n", ""], gitlab.call("push", passed: true)
+    assert_equal [0, "DUEL_COMMENT=change\nDUEL_STATUS=passed\nDUEL_FASTER=true\n", ""], gitlab.call("push", passed: true, faster: true)
     assert_equal [1, "DUEL_COMMENT=post\nDUEL_STATUS=failed\n", ""], gitlab.call("push", env: {"GITLAB_CI" => ""}), "not GitLab CI"
     assert_equal 1, gitlab.call("", env: {"CI_PIPELINE_SOURCE" => ""}).first, "no pipeline source: not CI"
     assert_equal "BEFORE=1\nDUEL_COMMENT=change\nDUEL_STATUS=passed\n", gitlab.call("push", passed: true, env: {"BEFORE" => "1"})[1], "added to"
@@ -365,7 +392,7 @@ class CLISummaryTest < DuelTest
     File.write(output, "")
 
     assert_equal 2, Dir.chdir(repo) { cli("--base", "last-release", env: env).run }
-    assert_equal "duel: c.comment = :sometimes: give :always, :results, :failures, :never\n", @err.string
+    assert_equal "duel: c.comment = :sometimes: give :always, :results, :changes, :failures, :improvements, :never\n", @err.string
     assert_equal "comment=post\nstatus=failed\n", File.read(output), "failed, on failures"
   end
 
@@ -513,6 +540,7 @@ class CLISummaryTest < DuelTest
       runner = Object.new
       runner.define_singleton_method(:run) { [] }
       runner.define_singleton_method(:passed?) { |_| passed }
+      runner.define_singleton_method(:faster?) { |_| false }
       stub(Duel::Runner, :new, ->(*) { runner }) do
         pushed = {"GITHUB_OUTPUT" => output, "GITHUB_EVENT_NAME" => "push", "GITHUB_EVENT_PATH" => event(before: sha), "GITHUB_REF_NAME" => "main"}
         Dir.chdir(repo) { cli(*argv, env: pushed.merge(env)).run }
@@ -695,6 +723,7 @@ class CLISummaryTest < DuelTest
     runner = Object.new
     runner.define_singleton_method(:run) { [] }
     runner.define_singleton_method(:passed?) { |_| true }
+    runner.define_singleton_method(:faster?) { |_| false }
     made = Object.new
     made.define_singleton_method(:markdown) { "MARKDOWN\n" }
     made.define_singleton_method(:to_h) { {} }
