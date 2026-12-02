@@ -58,7 +58,7 @@ jobs:
       # (The baseline is HEAD, so no history is needed.)
       - uses: actions/checkout@v7
       - if: matrix.packages
-        run: sudo apt-get install -y ${{ matrix.packages }}
+        run: sudo apt-get update && sudo apt-get install -y ${{ matrix.packages }}
       - uses: ruby/setup-ruby@v1
         with:
           ruby-version: ${{ matrix.ruby-version }}
