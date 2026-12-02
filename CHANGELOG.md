@@ -69,6 +69,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   push that passes replaces it (deleted and made again, as moving it
   would take its workflows away). On GitLab, which has no such rule,
   the branch still points at the commit that passed.
+- `duel badge` says why GitHub won't move the badge's branch. It used
+  to try making the branch instead, and said only that it was there
+  already.
 
 ## [0.3.1] - 2026-11-22
 

@@ -153,12 +153,15 @@ module Duel
       commit = gh("repos/#{repository}/git/commits", "--method", "POST", "-f", "message=#{MESSAGE}#{sha}", "-f", "tree=#{tree}",
         "--jq", ".sha")&.chomp or return 1
       ref = "repos/#{repository}/git/refs"
-      if gh("#{ref}/heads/#{branch}", "--method", "PATCH", "-f", "sha=#{commit}", "-F", "force=true", quiet: true) ||
-          gh(ref, "--method", "POST", "-f", "ref=refs/heads/#{branch}", "-f", "sha=#{commit}")
-        @out.puts "#{command}: #{branch} shows the badge of #{sha}"
-        return 0
+      # (Moved where it's there, or made, each saying why it fails.)
+      if gh("repos/#{repository}/git/ref/heads/#{branch}", quiet: true)
+        gh("#{ref}/heads/#{branch}", "--method", "PATCH", "-f", "sha=#{commit}", "-F", "force=true") or return 1
+      else
+        gh(ref, "--method", "POST", "-f", "ref=refs/heads/#{branch}", "-f", "sha=#{commit}") or
+          return blocked(branch) { |prefix| gh("repos/#{repository}/git/ref/heads/#{prefix}", quiet: true) }
       end
-      blocked(branch) { |prefix| gh("repos/#{repository}/git/ref/heads/#{prefix}", quiet: true) }
+      @out.puts "#{command}: #{branch} shows the badge of #{sha}"
+      0
     end
 
     def left(branch)

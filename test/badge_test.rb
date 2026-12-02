@@ -29,6 +29,7 @@ class BadgeTest < DuelTest
       when "repos/me/mine/git/trees" then "tree1\n"
       when "repos/me/mine/git/commits" then "commit1\n"
       when "repos/me/mine/git/ref/heads/duel" then ("x\n" if blocker)
+      when "repos/me/mine/git/ref/heads/duel/badge" then ("{}" if message)
       when %r{/git/ref/heads/} then nil
       else "{}"
       end
@@ -56,18 +57,20 @@ class BadgeTest < DuelTest
   # Its image, alone, in a commit that names the push, the branch moved
   # there (or made).
   def test_writing_it
-    status, calls = badge("--status", "failed", "--result", "success")
+    status, calls = badge("--status", "failed", "--result", "success", message: "Someone's commit\n")
 
     assert_equal 0, status
     assert_equal [["repos/me/mine/commits/duel/badge", "--jq", ".commit.message", :quiet],
       ["repos/me/mine/git/trees", "--method", "POST", "-f", "tree[][path]=badge.svg", "-f", "tree[][mode]=100644", "-f", "tree[][type]=blob",
         "-f", "tree[][content]=#{Duel::Badge.svg("regressed")}", "--jq", ".sha"],
       ["repos/me/mine/git/commits", "--method", "POST", "-f", "message=Duel's badge, for abc", "-f", "tree=tree1", "--jq", ".sha"],
-      ["repos/me/mine/git/refs/heads/duel/badge", "--method", "PATCH", "-f", "sha=commit1", "-F", "force=true", :quiet]], calls
+      ["repos/me/mine/git/ref/heads/duel/badge", :quiet],
+      ["repos/me/mine/git/refs/heads/duel/badge", "--method", "PATCH", "-f", "sha=commit1", "-F", "force=true"]], calls
     assert_equal "duel badge: duel/badge shows the badge of abc\n", @out.string
-    status, calls = badge(failing: ["PATCH"])
+    status, calls = badge
 
-    assert_equal [0, ["repos/me/mine/git/refs", "--method", "POST", "-f", "ref=refs/heads/duel/badge", "-f", "sha=commit1"]], [status, calls.last], "made"
+    assert_equal [0, ["repos/me/mine/git/ref/heads/duel/badge", :quiet], ["repos/me/mine/git/refs", "--method", "POST", "-f", "ref=refs/heads/duel/badge", "-f", "sha=commit1"]],
+      [status, *calls.last(2)], "made"
   end
 
   # What it says is the Duel job's status and result's, as Badge.state
@@ -84,18 +87,22 @@ class BadgeTest < DuelTest
     assert_equal [0, 2], badge(message: "Duel's badge, for def123\n", compared: "ahead").then { |status, calls| [status, calls.size] }
     assert_equal "duel badge: duel/badge shows a newer push's badge, which it's left at\n", @out.string
     assert_equal ["repos/me/mine/compare/abc...def123", "--jq", ".status", :quiet], badge(message: "Duel's badge, for def123", compared: "ahead").last.last
-    assert_equal 5, badge(message: "Duel's badge, for def123\n", compared: "behind").last.size, "an older push's"
-    assert_equal 5, badge(message: "Duel's badge, for def123\n", failing: ["compare"]).last.size, "no comparison"
-    assert_equal 4, badge(message: "Someone's commit\n", compared: "ahead").last.size, "not Duel's"
-    assert_equal 4, badge(message: "Duel's badge, for def123\nand more", compared: "ahead").last.size
+    assert_equal 6, badge(message: "Duel's badge, for def123\n", compared: "behind").last.size, "an older push's"
+    assert_equal 6, badge(message: "Duel's badge, for def123\n", failing: ["compare"]).last.size, "no comparison"
+    assert_equal 5, badge(message: "Someone's commit\n", compared: "ahead").last.size, "not Duel's"
+    assert_equal 5, badge(message: "Duel's badge, for def123\nand more", compared: "ahead").last.size
   end
 
   # Where GitHub won't take the image, or its commit, or the branch, it
   # fails, naming a branch that keeps Git from making it.
   def test_github_failing
     assert_equal [1, 2], badge(failing: ["trees"]).then { |status, calls| [status, calls.size] }
-    assert_equal [1, 3], badge(failing: ["commits", "PATCH"]).then { |status, calls| [status, calls.size] }
-    status, calls = badge(failing: ["PATCH", "POST -f ref"], blocker: "duel")
+    assert_equal [1, 3], badge(failing: ["commits"]).then { |status, calls| [status, calls.size] }
+    status, calls = badge(message: "Someone's commit\n", failing: ["PATCH"])
+
+    assert_equal [1, "PATCH"], [status, calls.last[2]], "not moved, and not made either"
+    assert_empty @out.string
+    status, calls = badge(failing: ["POST -f ref"], blocker: "duel")
 
     assert_equal [1, ["repos/me/mine/git/ref/heads/duel", :quiet]], [status, calls.last]
     assert_equal "::error::The branch duel keeps Duel from making duel/badge, as Git can't have both. " \
