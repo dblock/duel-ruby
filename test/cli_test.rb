@@ -117,7 +117,7 @@ class CLITest < DuelTest
               --ruby version-file|PATH     Each version's Ruby: the one its version file names (.ruby-version, say), or a
                                            path (default: c.ruby, or this one)
               --force                      Compare even if nothing watched changed
-              --config PATH                Config file (default: .duel.rb)
+              --config PATH                Config file (default: .duel.rb, or in .config/: duel.rb or duel/config.rb)
               --markdown PATH              Also write the report to PATH in Markdown, for a pull request comment (on GitHub
                                            Actions, it's added to the job's summary too)
               --json PATH                  Also write the report to PATH as JSON, for a program to read
@@ -313,6 +313,17 @@ class CLITest < DuelTest
     assert_equal File.realpath(File.join(tmpdir, ".duel.rb")), File.realpath(Dir.chdir(tmpdir) { cli.parse.config_path })
   end
 
+  # In .config/, the project's root is still here: its benchmarks are in
+  # duel/, not .config/duel/.
+  def test_finds_the_config_in_dot_config
+    path = File.join(FileUtils.mkdir_p(File.join(tmpdir, ".config")).first, "duel.rb")
+    File.write(path, %(Duel.configure { |c| c.release_tags = "here-*" }\n))
+    _, config, settings = run_with(true, "--base", tmpdir, dir: tmpdir)
+
+    assert_equal File.realpath(path), File.realpath(settings.config_path)
+    assert_equal [File.realpath(tmpdir), "here-*"], [File.realpath(config.root), config.release_tags]
+  end
+
   # A run, with the runner faked: what it's given, and what its verdict
   # makes the exit status.
   def run_with(passed, *argv, dir:, env: {"X" => "1"})
@@ -462,30 +473,35 @@ class CLITest < DuelTest
   end
 
   # duel clean: the baseline's clean, holding the lock, for the
-  # configuration of the .duel.rb here (or --config's), and nothing else.
+  # configuration of the .duel.rb here (or --config's, whose root is the
+  # project's, for one in .config/), and nothing else.
   def test_clean
     cleaned = []
     baseline = Object.new
     baseline.define_singleton_method(:clean) { cleaned << :clean }
     File.write(File.join(tmpdir, ".duel.rb"), %(Duel.configure { |c| c.release_tags = "here-*" }\n))
     File.write(File.join(FileUtils.mkdir_p(File.join(tmpdir, "other")).first, ".duel.rb"), "")
+    File.write(File.join(FileUtils.mkdir_p(File.join(tmpdir, "other", ".config")).first, "duel.rb"), %(Duel.configure { |c| c.release_tags = "o-*" }\n))
     made = ->(config, settings) { (cleaned << [config.root, config.release_tags, settings.class]) && baseline }
     locked = ->(state, &block) { (cleaned << [:locked, state]) && block.call }
     statuses = stub(Duel::Lock, :hold, locked) do
-      stub(Duel::Baseline, :new, made) { Dir.chdir(tmpdir) { [cli("clean").run, cli("clean", "--config", "other/.duel.rb").run] } }
+      stub(Duel::Baseline, :new, made) do
+        Dir.chdir(tmpdir) { [cli("clean").run, cli("clean", "--config", "other/.duel.rb").run, cli("clean", "--config", "other/.config/duel.rb").run] }
+      end
     end
     here = Dir.chdir(tmpdir) { Dir.pwd }
     other = File.join(here, "other")
 
-    assert_equal [0, 0], statuses
+    assert_equal [0, 0, 0], statuses
     assert_equal [[:locked, File.join(here, "tmp", "duel")], [here, "here-*", Duel::Settings], :clean,
-      [:locked, File.join(other, "tmp", "duel")], [other, "v*", Duel::Settings], :clean], cleaned
+      [:locked, File.join(other, "tmp", "duel")], [other, "v*", Duel::Settings], :clean,
+      [:locked, File.join(other, "tmp", "duel")], [other, "o-*", Duel::Settings], :clean], cleaned
     assert_equal "duel: removed tmp/duel and its baseline's worktree\n", @out.string
   end
 
   # Its usage (its own: OptionParser's exits), and what it doesn't take.
   def test_clean_takes_only_config
-    usage = "Usage: duel clean [--config PATH]\n        --config PATH                Config file (default: .duel.rb)\n" \
+    usage = "Usage: duel clean [--config PATH]\n        --config PATH                Config file (default: .duel.rb, or in .config/: duel.rb or duel/config.rb)\n" \
       "    -h, --help                       Print this help\n"
     %w[--help -h].each do |help|
       assert_equal [0, usage], Dir.chdir(tmpdir) { [cli("clean", help).run, @out.string] }
@@ -528,7 +544,7 @@ class CLITest < DuelTest
     run.call("commit", "-q", "--allow-empty", "-m", "two")
 
     assert_equal 0, Dir.chdir(repo) { cli("--base", "HEAD^").run }
-    assert_includes @out.string, "lib, ext, duel, .duel.rb unchanged since the baseline, so there's nothing to compare (--force to anyway)"
+    assert_includes @out.string, "lib, ext, duel, .duel.rb, .config/duel.rb, .config/duel/config.rb unchanged since the baseline, so there's nothing to compare (--force to anyway)"
   end
 
   def test_errors_are_reported

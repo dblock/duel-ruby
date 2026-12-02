@@ -1,0 +1,26 @@
+module Duel
+  # A project's configuration file: .duel.rb at its root, or in .config/.
+  class ConfigFile
+    # Where a project's configuration file may be, from its root, in the
+    # order they're looked for.
+    LOCATIONS: Array[String]
+
+    # The project at +root+'s configuration file, or nil if it has none.
+    def self.find: (?String root) -> ConfigFile?
+
+    # The file's absolute path.
+    attr_reader path: String
+
+    # Its path from the project's root.
+    attr_reader relative_path: String
+
+    # The project's root.
+    attr_reader root: String
+
+    def initialize: (String path) -> void
+
+    # Loads the file and returns its configuration (Duel.config from then
+    # on).
+    def load: () -> Config
+  end
+end

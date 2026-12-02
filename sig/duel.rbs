@@ -183,8 +183,9 @@ module Duel
   # @api private
   def self.measured: [T] (bool measuring) { () -> T } -> T
 
-  # Loads a config file (.duel.rb) and returns its configuration, which
-  # is Duel.config from then on.
+  # Loads a config file (.duel.rb) and returns its configuration, rooted
+  # at the project's root (see ConfigFile), which is Duel.config from then
+  # on.
   def self.load_config: (String path) -> Config
 
   # Where +method+ is defined ("file:line"), or whose it is.

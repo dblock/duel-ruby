@@ -148,7 +148,7 @@ module Duel
       # (Where Duel finds what a label accepted since the last release, on
       # a schedule: see Baseline#merged_accepted.)
       settings.repository = variable("GITHUB_REPOSITORY") if event == "schedule" && !gitlab?
-      settings.config_path ||= (".duel.rb" if File.exist?(".duel.rb"))
+      settings.config_path ||= ConfigFile.find&.path
       settings.config_path &&= File.expand_path(settings.config_path)
       settings
     end
@@ -176,11 +176,11 @@ module Duel
 
     # `duel clean`: removes what Duel keeps (tmp/duel), and the baseline's
     # git worktree (see Baseline#clean), holding the project's lock, for
-    # the configuration at --config, or .duel.rb.
+    # the configuration at --config, or the project's (ConfigFile.find).
     def clean(argv)
-      path = nil
+      file = nil #: ConfigFile?
       parser = OptionParser.new("Usage: duel clean [--config PATH]") do |o|
-        o.on("--config PATH", "Config file (default: .duel.rb)") { |v| path = v }
+        o.on("--config PATH", "Config file (default: .duel.rb, or in .config/: duel.rb or duel/config.rb)") { |v| file = ConfigFile.new(v) }
         o.on("-h", "--help", "Print this help") do
           @out.puts o
           return 0
@@ -189,8 +189,8 @@ module Duel
       rest = parser.parse(argv)
       raise OptionParser::NeedlessArgument, rest.first unless rest.empty?
 
-      path ||= (".duel.rb" if File.exist?(".duel.rb"))
-      config = path ? Duel.load_config(path) : Config.new
+      file ||= ConfigFile.find
+      config = file ? file.load : Config.new
       Lock.hold(config.state) { Baseline.new(config, Settings.defaults).clean }
       @out.puts "duel: removed tmp/duel and its baseline's worktree"
       0
@@ -618,7 +618,7 @@ module Duel
         o.on("--ruby version-file|PATH", "Each version's Ruby: the one its version file names (.ruby-version, say), or a",
           "path (default: c.ruby, or this one)") { |v| settings.ruby = (v.tr("_", "-") == "version-file") ? :version_file : v }
         o.on("--force", "Compare even if nothing watched changed") { settings.force = true }
-        o.on("--config PATH", "Config file (default: .duel.rb)") { |v| settings.config_path = v }
+        o.on("--config PATH", "Config file (default: .duel.rb, or in .config/: duel.rb or duel/config.rb)") { |v| settings.config_path = v }
         o.on("--markdown PATH", "Also write the report to PATH in Markdown, for a pull request comment (on GitHub",
           "Actions, it's added to the job's summary too)") { |v| @markdown = v }
         o.on("--json PATH", "Also write the report to PATH as JSON, for a program to read") { |v| @json = v }

@@ -526,6 +526,21 @@ class TestingTest < DuelTest
     assert_equal [{limit: 1.3, warm: 0.5, processes: 2}, {limit: 1.3, warm: 2.0, processes: 2}], given, "a test's few processes, not c.processes"
   end
 
+  # The candidate's configuration file wherever it is, rooted at the
+  # candidate, and none without one.
+  def test_compare_finds_the_config_file
+    candidate = FileUtils.mkdir_p(File.join(tmpdir, "candidate", ".config")).first.delete_suffix("/.config")
+    given = []
+    runner = Struct.new(:run) { def passed?(_) = true }.new([])
+    stub(Duel::Runner, :new, ->(config, run, *, **) { (given << [config.root, config.limit, run.config_path]) && runner }) do
+      Duel::Testing.compare(tmpdir, candidate)
+      File.write(File.join(candidate, ".config", "duel.rb"), "Duel.configure { |c| c.limit = 1.3 }")
+      Duel::Testing.compare(tmpdir, candidate)
+    end
+
+    assert_equal [[candidate, nil, nil], [candidate, 1.3, File.join(candidate, ".config", "duel.rb")]], given
+  end
+
   # Whole comparisons, in worker processes (two of each version, unless
   # the settings given say): the candidate's .duel.rb, its workers
   # prepared, and the configuration as it was after.

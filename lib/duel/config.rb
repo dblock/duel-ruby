@@ -15,7 +15,8 @@ module Duel
   #   decides how they're measured (see #watch)
   # - releases are tagged v*
   #
-  # .duel.rb, at the root, changes what doesn't fit:
+  # .duel.rb, at the root (or in .config/: see ConfigFile), changes what
+  # doesn't fit:
   #
   #   Duel.configure do |c|
   #     c.benchmarks = "perf/**/*_duel.rb"

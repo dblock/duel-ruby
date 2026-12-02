@@ -86,7 +86,7 @@ module Duel
     # The files it writes, from the project's root, to what's in them.
     def files
       top = Pathname(File.realpath(repository)).relative_path_from(File.realpath(@root))
-      written = {".duel.rb" => render("duel.rb"), benchmark_file => render("benchmark_duel.rb")}
+      written = {config_file => render("duel.rb"), benchmark_file => render("benchmark_duel.rb")}
       return written.merge(top.join(gitlab_file).to_s => render("duel.gitlab-ci.yml")) if @gitlab
 
       workflows = top.join(".github", "workflows")
@@ -126,7 +126,7 @@ module Duel
     # files a project rarely changes, but Duel's releases do. Returns 0
     # where each is, or else 1.
     def check
-      written = files.except(".duel.rb", benchmark_file)
+      written = files.except(config_file, benchmark_file)
       written.count { |path, content| !same?(path, content) }.zero? ? 0 : 1
     end
 
@@ -303,7 +303,7 @@ module Duel
       elsif @stackprof
         steps << "Run `bundle install`, for StackProf (added to the Gemfile)."
       end
-      steps << "Set c.library in .duel.rb to what each version's workers require." unless required
+      steps << "Set c.library in #{config_file} to what each version's workers require." unless required
       steps << "Replace the example in #{benchmark_file} with benchmarks of your own code."
       steps << "Create the label #{accept_label.inspect} in your repository, so a #{request} can accept a regression (c.accept_label)." if
         accept_label && !@label
@@ -313,7 +313,7 @@ module Duel
           "compares the code with the branch it targets."
       else
         "Commit and push. On a pull request, the workflow compares the code with the branch it targets, and comments with the " \
-          "report when a benchmark fails (c.comment in .duel.rb says when)."
+          "report when a benchmark fails (c.comment in #{config_file} says when)."
       end
       "\nNext:\n#{steps.each.with_index(1).map { |step, i| "  #{i}. #{step}\n" }.join}"
     end
@@ -363,11 +363,15 @@ module Duel
     def settings = instance_variable_defined?(:@settings) ? @settings : (@settings = load_settings)
 
     def load_settings
-      path = File.join(@root, ".duel.rb")
-      Duel.load_config(path) if !@force && File.exist?(path)
+      found = ConfigFile.find(@root) unless @force
+      found&.load
     rescue ScriptError, StandardError => e
-      @err.puts "duel init: .duel.rb didn't load (#{e.class}: #{e}), so the workflows take Duel's defaults"
+      @err.puts "duel init: #{config_file} didn't load (#{e.class}: #{e}), so the workflows take Duel's defaults"
     end
+
+    # The configuration's file, from the root: where the project has one
+    # (.config/duel.rb, say, which a .duel.rb would hide), or .duel.rb.
+    def config_file = ConfigFile.find(@root)&.relative_path || ".duel.rb"
 
     # The label that accepts a regression (Config#accept_label), for the
     # comment workflow, to run the Duel job again when it's added or taken

@@ -199,6 +199,28 @@ class InitTest < DuelTest
     assert_includes read(".github/workflows/perf-comment.yml"), "github.event.label.name == 'duel: accept'"
   end
 
+  # A project whose configuration is in .config/ keeps it there: a
+  # .duel.rb would hide it. The workflows follow it, and the next steps
+  # name it.
+  def test_a_config_in_dot_config
+    gem
+    write(".config/duel.rb", %(Duel.configure { |c| c.accept_label = "perf: accept" }\n))
+    whole.run
+
+    refute_path_exists File.join(root, ".duel.rb")
+    assert_includes @out.string, "skip      .config/duel.rb (it exists: --force to overwrite)\n"
+    assert_includes @out.string, "(c.comment in .config/duel.rb says when)"
+    assert_includes read(".github/workflows/perf-comment.yml"), "github.event.label.name == 'perf: accept'"
+    write(".config/duel.rb", %(Duel.configure { |c| c.use :not_a_plugin }\n))
+    whole.run
+
+    assert_match(/\Aduel init: \.config\/duel\.rb didn't load /, @err.string)
+    whole("--force").run
+
+    refute_path_exists File.join(root, ".duel.rb")
+    assert_includes read(".config/duel.rb"), "Duel.configure do |c|\n", "written anew where it is"
+  end
+
   # A .duel.rb that doesn't load (one of its plugins isn't installed, say)
   # leaves the workflows Duel's defaults, and says so.
   def test_a_config_that_doesnt_load

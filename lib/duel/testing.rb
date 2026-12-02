@@ -248,18 +248,17 @@ module Duel
     def details(metric, stretches, of = sample) = metric.explainer&.call(stretches, of)
 
     # Compares the project at +base+ with the one at +candidate+ (its
-    # .duel.rb, if any), in worker processes, as `duel` does: with
+    # configuration file, if any: see ConfigFile), in worker processes, as `duel` does: with
     # +settings+ (as `duel`'s options name them: processes:, timeout:,
     # filter:, limit:...) instead of the defaults, and two workers of each
     # version unless they say.
     def compare(base, candidate, **settings)
-      config_path = File.join(candidate, ".duel.rb")
-      configured = File.exist?(config_path)
+      file = ConfigFile.find(candidate)
       saved = Duel.config
       begin
-        config = configured ? Duel.load_config(config_path) : Config.new(candidate)
+        config = file ? file.load : Config.new(candidate)
         run = Settings.defaults
-        run.config_path = config_path if configured
+        run.config_path = file&.path
         run.processes = 2
         # (.duel.rb's run settings, c.limit say, but where one's given, and
         # its processes: a test's are few.)

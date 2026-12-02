@@ -329,6 +329,11 @@ class BaselineTest < DuelTest
     refute_predicate baseline, :unchanged?, "the configuration"
     assert_predicate baseline(config_path: File.join(@repo, "other.rb")), :unchanged?, "another configuration"
     git("rm", "-qf", ".duel.rb")
+    write.call(".config/duel.rb", "")
+
+    refute_predicate baseline, :unchanged?, "a configuration in .config/"
+    assert_predicate baseline(config_path: File.join(@repo, "other.rb")), :unchanged?
+    git("rm", "-qf", ".config/duel.rb")
     write.call(".ruby-version", "3.4.1\n")
     commit("Ruby 3.4.1")
     git("checkout", "-q", "main")
@@ -345,13 +350,15 @@ class BaselineTest < DuelTest
   end
 
   # What a change must touch to be compared: the code, the benchmarks'
-  # directory, the configuration's file, and with each version on its
-  # own Ruby, the version files there are.
+  # directory, the configuration's file (or without one, each place one
+  # could be), and with each version on its own Ruby, the version files
+  # there are.
   def test_watched
-    assert_equal %w[lib ext duel .duel.rb], baseline.watched
+    assert_equal %w[lib ext duel .duel.rb .config/duel.rb .config/duel/config.rb], baseline.watched
+    assert_equal %w[lib ext duel .config/duel.rb], baseline(config_path: File.join(@repo, ".config", "duel.rb")).watched
     @config.watch = %w[app duel]
 
-    assert_equal %w[app duel .duel.rb], baseline.watched, "each once"
+    assert_equal %w[app duel .duel.rb], baseline(config_path: File.join(@repo, ".duel.rb")).watched, "each once"
     @config.benchmarks = "perf/bench/**/*_duel.rb"
 
     assert_equal %w[app duel perf/bench my.rb], baseline(config_path: File.join(@repo, "my.rb")).watched
@@ -364,13 +371,13 @@ class BaselineTest < DuelTest
     File.write(File.join(@repo, "mise.toml"), "")
     File.write(File.join(@repo, ".ruby-version"), "")
 
-    assert_equal %w[app duel :(glob)*_duel.rb .duel.rb .ruby-version mise.toml], baseline(ruby: :version_file).watched
+    assert_equal %w[app duel :(glob)*_duel.rb .duel.rb .config/duel.rb .config/duel/config.rb .ruby-version mise.toml], baseline(ruby: :version_file).watched
     @config.benchmarks = %w[perf/**/*_duel.rb test/perf/*_duel.rb]
 
-    assert_equal %w[app duel perf test/perf .duel.rb], baseline.watched, "each of a list's"
+    assert_equal %w[app duel perf test/perf .duel.rb .config/duel.rb .config/duel/config.rb], baseline.watched, "each of a list's"
     @config.watch = "app"
 
-    assert_equal %w[app perf test/perf .duel.rb], baseline.watched, "one path"
+    assert_equal %w[app perf test/perf .duel.rb .config/duel.rb .config/duel/config.rb], baseline.watched, "one path"
   end
 
   def test_root_checks_out_and_builds_the_commit_once

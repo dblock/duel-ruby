@@ -133,11 +133,11 @@ class CLISummaryTest < DuelTest
     @git.call("commit", "-q", "--allow-empty", "-m", "two")
     Dir.chdir(repo) { cli("--base", "HEAD^", "--markdown", markdown).run }
 
-    assert_equal "### ⬜ Duel: nothing to compare\n\nlib, ext, duel, .duel.rb unchanged since the baseline, so there's nothing to compare " \
+    assert_equal "### ⬜ Duel: nothing to compare\n\nlib, ext, duel, .duel.rb, .config/duel.rb, .config/duel/config.rb unchanged since the baseline, so there's nothing to compare " \
       "(--force to anyway)\n", File.read(markdown)
     Dir.chdir(repo) { cli("--base", "HEAD^", "--json", json, "--limit", "1.05").run }
 
-    assert_equal ["nothing_to_compare", 0, "duel: lib, ext, duel, .duel.rb unchanged since the baseline, so there's nothing to compare (--force to anyway)",
+    assert_equal ["nothing_to_compare", 0, "duel: lib, ext, duel, .duel.rb, .config/duel.rb, .config/duel/config.rb unchanged since the baseline, so there's nothing to compare (--force to anyway)",
       []], written.values_at("status", "exit", "message", "benchmarks")
     assert_in_delta 1.05, written.dig("settings", "limit")
   end

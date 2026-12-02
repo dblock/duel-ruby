@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Duel finds its configuration in `.config/duel.rb` or
+  `.config/duel/config.rb` where there's no `.duel.rb`, so a project can
+  keep its root tidy, and the project's root stays where it is, so
+  `c.benchmarks` and the rest start from there. `duel`, `duel clean`,
+  `duel base`, `duel init`, `Duel::Testing.compare` and the workflows
+  all find it, with no setting. `Duel::ConfigFile` finds a project's
+  file, for a tool that reads its settings, and `Duel.load_config` roots
+  a file in `.config/` at the project.
 - The report says what got faster. A benchmark that looks faster is
   measured again from scratch, three times, as one that looks slower
   is, where nothing failed, and one faster in every measurement

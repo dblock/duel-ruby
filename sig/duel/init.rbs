@@ -135,6 +135,9 @@ module Duel
 
     def load_settings: () -> Config?
 
+    # The configuration's file, from the root: the project's, or .duel.rb.
+    def config_file: () -> String
+
     # The label that accepts a regression, for the workflows, or nil.
     def accept_label: () -> String?
 

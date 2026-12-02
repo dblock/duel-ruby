@@ -84,8 +84,8 @@ module Duel
     # root, its glob.
     def benchmarks: () -> Array[String]
 
-    # The configuration's file, from the root.
-    def config_file: () -> String
+    # The configuration's file, from the root, or each place one could be.
+    def config_files: () -> Array[String]
 
     # The version files at the root.
     def version_files: () -> Array[String]

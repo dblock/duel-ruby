@@ -29,6 +29,14 @@ Duel.configure do |c|
 end
 ```
 
+To keep your project's root tidy, put it in `.config/` instead, as
+`.config/duel.rb` or `.config/duel/config.rb`, as RuboCop and other
+tools allow for theirs. Duel uses the first of `.duel.rb`,
+`.config/duel.rb` and `.config/duel/config.rb` it finds, and wherever
+it is, paths in it (`c.benchmarks`, say) start from your project's root.
+`duel --config PATH` names a file anywhere else, whose paths start from
+the directory it's in.
+
 `Duel.configure` yields the configuration, a `Duel::Config` object,
 which `Duel.config` also returns. `c.root` is your project's root
 directory. The configuration also takes hooks, such as
@@ -45,7 +53,9 @@ watches what decides how your code is measured:
 - The benchmarks' directory: the part of `c.benchmarks` before its first
   wildcard (each glob's, for a list), `duel/` by default, with its
   helpers and fixtures.
-- The configuration's file, `.duel.rb`.
+- The configuration's file, `.duel.rb` (or `.config/duel.rb` or
+  `.config/duel/config.rb`, where it's there instead). A project without
+  one has all three watched, so adding one is a change.
 - With [`c.ruby = :version_file`](#run-each-version-on-its-own-ruby),
   the version files at your project's root (`.ruby-version`,
   `.tool-versions`, `mise.toml`, or `.mise.toml`).

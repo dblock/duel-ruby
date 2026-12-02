@@ -124,10 +124,11 @@ module Duel
     # runs the candidate's benchmarks and configuration, so a change to
     # only those compares the code with itself, which checks them. They
     # are the benchmarks' directory (the glob's, up to its first
-    # wildcard), the configuration's file, and with each version on its
-    # own Ruby, the version files at the root.
+    # wildcard), the configuration's file (or where there's none, each
+    # place one could be), and with each version on its own Ruby, the
+    # version files at the root.
     def watched
-      measured = [*benchmarks, config_file]
+      measured = benchmarks + config_files
       measured.concat(version_files) if (@settings.ruby || @config.ruby) == :version_file
       (Config.list(@config.watch) + measured).uniq
     end
@@ -238,8 +239,12 @@ module Duel
       end
     end
 
-    # The configuration's file, from the root (which is its directory).
-    def config_file = File.basename(@settings.config_path || ".duel.rb")
+    # The configuration's file, from the root, or where there's none, each
+    # place one could be (ConfigFile::LOCATIONS): adding one is a change.
+    def config_files
+      path = @settings.config_path
+      path ? [ConfigFile.new(path).relative_path] : ConfigFile::LOCATIONS
+    end
 
     # The version files at the root (see Rubies).
     def version_files = Rubies::VERSION_FILES.select { |name| File.exist?(File.join(@config.root, name)) }

@@ -3,6 +3,7 @@
 require_relative "duel/version"
 require_relative "duel/platform"
 require_relative "duel/config"
+require_relative "duel/config_file"
 require_relative "duel/metric"
 require_relative "duel/control"
 
@@ -164,15 +165,11 @@ module Duel
     end
 
     # Loads a config file (.duel.rb) and returns its configuration: a
-    # fresh one, rooted where the file is, which is Duel.config from then
-    # on (what the file's Duel.configure sets up). For a tool that reads a
-    # project's settings, as a plugin's generator does (duel-rails's).
-    def load_config(path)
-      path = File.expand_path(path)
-      self.config = Config.new(File.dirname(path))
-      load path
-      config
-    end
+    # fresh one, rooted at the project's root (see ConfigFile), which is
+    # Duel.config from then on (what the file's Duel.configure sets up).
+    # For a tool that reads a project's settings, as a plugin's generator
+    # does (duel-rails's): ConfigFile.find finds the file.
+    def load_config(path) = ConfigFile.new(path).load
 
     # Where +method+ is defined ("file:line"), or, for one with no file,
     # whose it is (Kernel, say): for an error about it.
