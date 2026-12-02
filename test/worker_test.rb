@@ -272,6 +272,55 @@ class WorkerTest < DuelTest
     $LOAD_PATH.delete(File.join(root, "lib"))
   end
 
+  # Each of the worker's copies of its version's native extensions (see
+  # Lane.copy_native) is the file it's a copy of, for the runner's check
+  # that each version loaded its own builds.
+  def test_extensions_from_copies
+    dlext = RbConfig::CONFIG["DLEXT"]
+    lib, copies = %w[lib copies].map { |name| FileUtils.mkdir_p(File.join(tmpdir, name, "my_gem")).first.then { |dir| File.dirname(dir) } }
+    [lib, copies].each { |dir| File.write(File.join(dir, "my_gem", "ext.#{dlext}"), "") }
+    elsewhere = File.join(tmpdir, "other.#{dlext}").tap { |path| File.write(path, "") }
+    features = [File.join(copies, "my_gem", "ext.#{dlext}"), elsewhere]
+    from = {File.join(File.realpath(copies), "") => lib}
+
+    assert_equal({"my_gem/ext.#{dlext}" => File.realpath(File.join(lib, "my_gem", "ext.#{dlext}")), "other.#{dlext}" => File.realpath(elsewhere)},
+      Duel::Worker.extensions(features, [copies, lib], from))
+    assert_empty Duel::Worker.twice([*features, File.join(lib, "my_gem", "ext.#{dlext}")], [copies, lib], from), "a copy and its file: one"
+    assert_empty Duel::Worker.copies, "none in this process"
+  end
+
+  # A worker given copies of its version's native extensions (in
+  # Config::NATIVE_COPIES) loads them before its lib/, and says it loaded
+  # the files they're copies of.
+  def test_main_loads_its_copies
+    dlext = RbConfig::CONFIG["DLEXT"]
+    candidate = project(File.join(tmpdir, "candidate"))
+    base = project(File.join(tmpdir, "base"))
+    copies = FileUtils.mkdir_p(File.join(short_tmpdir, "base-1.native")).first
+    [base, candidate].each { |root| File.write(File.join(root, "copied.gemspec"), "") }
+    [File.join(base, "lib"), copies].each { |dir| File.write(File.join(dir, "copied.#{dlext}"), "") }
+    # (What requiring it would leave: the first on the load path that has it.)
+    File.write(File.join(base, "lib", "copied.rb"), <<~RUBY)
+      $LOADED_FEATURES << File.join($LOAD_PATH.find { |dir| File.exist?(File.join(dir, "copied.#{dlext}")) }, "copied.#{dlext}")
+    RUBY
+    ENV[Duel::Config::NATIVE_COPIES] = copies
+    server, control = Duel::Control.listen(File.join(short_tmpdir, "c.sock"), unix: Duel::Control::UNIX)
+    worker = Thread.new { Duel::Worker.main(base, candidate, control) }
+    socket = ready(server, worker).accept
+    hello = Duel::Message.read(ready(socket, worker))
+    socket.close
+    worker.join(5)
+
+    assert_includes $LOADED_FEATURES, File.join(copies, "copied.#{dlext}"), "its copy loaded"
+    assert_equal File.realpath(File.join(base, "lib", "copied.#{dlext}")), hello.fetch("extensions").fetch("copied.#{dlext}")
+    assert_equal({File.join(File.realpath(copies), "") => File.join(base, "lib")}, Duel::Worker.copies)
+  ensure
+    ENV.delete(Duel::Config::NATIVE_COPIES)
+    Duel::Worker.copies = {}
+    $LOADED_FEATURES.reject! { |feature| feature.include?("copied") }
+    [copies, File.join(base, "lib")].each { |dir| $LOAD_PATH.delete(dir) }
+  end
+
   # A baseline worker that had the candidate's build loaded before it
   # loaded the baseline (Duel's own json did, in json's repository): what
   # loading the version took off $LOADED_FEATURES still counts.

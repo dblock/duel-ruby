@@ -189,6 +189,22 @@ class ConfigTest < DuelTest
     $LOAD_PATH.delete("/version/lib")
   end
 
+  # A worker's copies of its version's native extensions go before its
+  # lib/, so each is loaded from its copy, and before what a lambda for
+  # the library does.
+  def test_load_into_puts_the_copies_first
+    config = Duel::Config.new(tmpdir)
+    config.load_into("/version", copies: "/copies")
+
+    assert_equal %w[/copies /version/lib], $LOAD_PATH.first(2)
+    config.library = ->(_) { $LOAD_PATH.first }
+
+    assert_equal "/other-copies", config.load_into("/other", copies: "/other-copies")
+    refute_includes $LOAD_PATH, "/other/lib"
+  ensure
+    %w[/copies /version/lib /other-copies].each { |dir| $LOAD_PATH.delete(dir) }
+  end
+
   # A lambda for the library loads each version, from its root, instead.
   def test_a_library_that_loads_the_version
     config = Duel::Config.new(tmpdir)

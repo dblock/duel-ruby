@@ -284,6 +284,20 @@ installed gem's extension is never taken for a version's build, even
 when the gems are installed in the project's directory, as
 `vendor/bundle` (where setup-ruby's `bundler-cache` puts them).
 
+On CRuby, each worker loads a copy of its own of every native extension
+in its version's `lib/`, which Duel makes as it starts the worker. The
+same machine code can run some percent faster or slower depending on
+where in memory the pages of the file it was loaded from happen to
+sit, and that holds for every process that loads the file, for as long
+as the file stays cached. With one file for all of a version's workers,
+an unlucky placement would make that whole version slower, run after
+run. With a file for each worker, it makes one worker slower, which the
+interval over the workers allows for. The copies are in the run's
+temporary directory, and Duel's check counts each one as the file it
+was copied from. A version whose library is loaded by a lambda
+(`c.library = ->(root) { ... }`) loads them only where it requires its
+extensions by name, through the load path.
+
 ## JIT compilers
 
 If one of CRuby's JIT compilers is on in a worker, YJIT or ZJIT (Ruby

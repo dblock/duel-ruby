@@ -47,7 +47,7 @@ class WorkerProcessTest < DuelTest
   # after +hello+ (nil: nothing, ever). Over a Unix socket, by default,
   # where there are any, or as +unix+ says.
   def worker_process(command = %w[sleep 30], hello: HELLO, config_path: nil, timeout: 5.0, delay: 0, ruby: RbConfig.ruby, engine: "ruby",
-    unix: nil, &serve)
+    unix: nil, env: {"E" => "1"}, &serve)
     @spawned = []
     real = Duel::Spawn::STARTER.method(:started)
     spawned = @spawned
@@ -68,7 +68,7 @@ class WorkerProcessTest < DuelTest
       real.call({}, command, **options).tap { |child| (pids << child.pid) && (waiters << child.waiter) }
     end
     stub(Duel::Spawn::STARTER, :started, fake) do
-      Duel::WorkerProcess.new("head-1", "/base", "/candidate", @dir, config_path: config_path, env: {"E" => "1"},
+      Duel::WorkerProcess.new("head-1", "/base", "/candidate", @dir, config_path: config_path, env: env,
         timeout: timeout, ruby: ruby, engine: engine, **(unix.nil? ? {} : {unix: unix}))
     end.tap { |worker| @workers << worker }
   end
@@ -153,6 +153,19 @@ class WorkerProcessTest < DuelTest
     options = {env: {"E" => "1"}, chdir: "/base", log: File.join(@dir, "head-1.log"), timeout: 5.0}
 
     assert_equal [[["head-1"], options], %w[bin/rails runner 1], [ruby, "-I", "/base/lib", "-e", "require 'x'"], :stop], made
+  end
+
+  # A process benchmark's processes load the worker's copies of its
+  # version's native extensions, as the worker does (see
+  # Lane.copy_native): their directory first on the load path.
+  def test_its_processes_load_its_copies
+    env = {Duel::Config::NATIVE_COPIES => "/lane/head-1.native"}
+    worker = worker_process(%w[sleep 0.2], env: env)
+    made = []
+    runs = Struct.new(:log) { def run(command) = (log << command) && {"timed" => {}} }.new(made)
+    stub(Duel::ProcessSample, :new, ->(*) { runs }) { worker.run({"command" => nil, "code" => "1"}) }
+
+    assert_equal [RbConfig.ruby, "-I", "/lane/head-1.native", "-I", "/base/lib", "-e", "1"], made.first.last(7)
   end
 
   # Where there are no Unix sockets (JRuby on Windows), over a port of

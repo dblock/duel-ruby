@@ -431,6 +431,11 @@ module Duel
       File.exist?(File.join(root, "lib", "#{name}.rb")) ? name : name.tr("-", "/")
     end
 
+    # The variable that gives a worker the directory of its copies of its
+    # version's native extensions (see Lane.copy_native).
+    # @api private
+    NATIVE_COPIES = "DUEL_NATIVE_COPIES"
+
     # The build command: `bundle exec rake compile` for a project with
     # ext/ and a Rakefile, unless set.
     def build
@@ -446,12 +451,15 @@ module Duel
     # has already loaded the candidate's gemspec, which may have required
     # files of the candidate's (its version, say): for another version
     # they're forgotten, and constants they defined are redefined quietly.
+    # +copies+, a directory of this worker's copies of the native
+    # extensions in lib/ (see Lane.copy_native), goes before it, so each
+    # is loaded from its copy.
     # @api private
-    def load_into(version_root)
+    def load_into(version_root, copies: nil)
       loaded = library
+      $LOAD_PATH.unshift(File.join(version_root, "lib")) unless loaded.is_a?(Proc)
+      $LOAD_PATH.unshift(copies) if copies
       return loaded.call(version_root) if loaded.is_a?(Proc)
-
-      $LOAD_PATH.unshift(File.join(version_root, "lib"))
       return unless loaded
       return require(loaded) if File.expand_path(version_root) == File.expand_path(root)
 

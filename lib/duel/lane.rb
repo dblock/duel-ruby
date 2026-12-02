@@ -100,6 +100,31 @@ module Duel
     # be (see .short_tmp).
     def self.tmpdir = Dir.mktmpdir("duel", short_tmp)
 
+    # Copies each native extension in +root+'s lib/ (a file with the
+    # platform's extension for them, DLEXT: .so, or .bundle on macOS) to
+    # +dir+, as it is in lib/, and returns +dir+, or nil where there's
+    # none. Each worker loads copies of its own (see Config#load_into):
+    # the very same code runs some percent faster or slower as the pages
+    # of the file it's loaded from happen to sit in memory, for every
+    # process that loads that file, for as long as the file is cached.
+    # Identical code on a GitHub-hosted runner measured 5% slower in
+    # every one of one version's workers, until the files were swapped,
+    # when the other's were. A file of each worker's own makes one bad
+    # placement one worker's, which the interval over the workers allows
+    # for, not a version's.
+    def self.copy_native(root, dir)
+      lib = File.join(root, "lib")
+      files = Dir.glob("**/*.#{RbConfig::CONFIG.fetch("DLEXT")}", base: lib)
+      return if files.empty?
+
+      files.each do |path|
+        copy = File.join(dir, path)
+        FileUtils.mkdir_p(File.dirname(copy))
+        FileUtils.cp(File.join(lib, path), copy)
+      end
+      dir
+    end
+
     # The longest +tmpdir+ a lane's directory goes in: a resource's socket
     # there (Resource#path) must stay within a Unix socket path's 104 bytes.
     SHORT = 40
@@ -182,6 +207,8 @@ module Duel
       label = "#{version.label}-#{index + 1}"
       env = Resource.prepare(@config.prepares.fetch(:worker), File.join(@dir, label), label, version.root, env: version.env,
         ruby: version.ruby, timeout: @settings.timeout, cache: @config.cache) { |resource| keep(@resources, resource) }
+      copies = Lane.copy_native(version.root, File.join(@dir, "#{label}.native")) if version.engine == "ruby"
+      env = env.merge(Config::NATIVE_COPIES => copies) if copies
       worker = WorkerProcess.new(label, version.root, @sides.fetch("candidate").root, @dir,
         config_path: @settings.config_path, env: env, timeout: @settings.timeout, ruby: version.ruby, engine: version.engine)
       keep(@workers, worker)

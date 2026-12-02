@@ -30,14 +30,24 @@ module Duel
     def self.main: (String version_root, String candidate_root, String control, ?String? config_path) -> void
 
     # The native extensions loaded, by feature, at their real paths.
-    def self.extensions: (?Array[String] features, ?Array[String] load_path) -> Hash[String, String]
+    def self.extensions: (?Array[String] features, ?Array[String] load_path, ?Hash[String, String] from) -> Hash[String, String]
 
     # Those of +features+ loaded from more than one file, by feature, at
     # their real paths, in the order they loaded.
-    def self.twice: (Array[String] features, ?Array[String] load_path) -> Hash[String, Array[String]]
+    def self.twice: (Array[String] features, ?Array[String] load_path, ?Hash[String, String] from) -> Hash[String, Array[String]]
 
     # The native extensions loaded, by feature, at their real paths.
-    def self.loaded: (Array[String] features, Array[String] load_path) -> Hash[String, Array[String]]
+    def self.loaded: (Array[String] features, Array[String] load_path, Hash[String, String] copies) -> Hash[String, Array[String]]
+
+    # The file +path+ is a copy of, where it's one of +copies+, or else
+    # +path+.
+    def self.original: (String path, Hash[String, String] copies) -> String
+
+    # This worker's copies of its version's native extensions, as {their
+    # directory => the lib/ they're of}.
+    self.@copies: Hash[String, String]
+    def self.copies: () -> Hash[String, String]
+    def self.copies=: (Hash[String, String]) -> Hash[String, String]
 
     # The directories gems are installed in, as real paths ending in "/".
     def self.gem_dirs: (?Array[String] dirs) -> Array[String]

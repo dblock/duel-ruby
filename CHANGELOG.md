@@ -44,6 +44,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- On CRuby, each worker loads a copy of its own of each native extension
+  in its version's `lib/`, not the file in the tree. Identical machine
+  code runs some percent faster or slower as the pages of the file it's
+  loaded from happen to sit in memory, for every process that loads that
+  file. On GitHub-hosted runners, about one placement in 25 made a
+  version 4% to 10% slower in every one of its workers, for as long as
+  the file stayed cached, and swapping the two versions' files swapped
+  which was slower. A file for each worker makes an unlucky placement
+  one worker's, which the interval over the workers allows for. Each
+  copy counts as the file it's a copy of, for the check that each
+  version loads its own builds. A process benchmark's processes load
+  their worker's copies too.
 - A benchmark that looked worse is measured again a minute or more after
   its last measurement ended, not at once. A GitHub-hosted runner can
   slow one version's workers for a while, fresh ones too: identical code

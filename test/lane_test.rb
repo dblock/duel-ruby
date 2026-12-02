@@ -1118,6 +1118,45 @@ class LaneVersionsTest < DuelTest
     end
   end
 
+  # Each CRuby worker gets copies of its own of its version's native
+  # extensions in lib/ (only those), in the lane's directory, named for
+  # it, which go with the lane: each a file of its own, with pages of
+  # its own. A version without any, or on another Ruby, gets none.
+  def test_each_worker_copies_its_versions_native_extensions
+    dlext = RbConfig::CONFIG["DLEXT"]
+    trees = %w[b c d].to_h do |name|
+      root = File.join(tmpdir, name)
+      FileUtils.mkdir_p(File.join(root, "lib", "my_gem"))
+      [name, root]
+    end
+    %w[b c].each { |name| File.write(File.join(trees.fetch(name), "lib", "my_gem", "ext.#{dlext}"), name) }
+    File.write(File.join(trees.fetch("c"), "lib", "plain.rb"), "")
+    side = ->(name, root, engine) { Duel::Side.new(name, root, RbConfig.ruby, {"V" => name}, engine) }
+    with_fake_workers do |workers|
+      dir = nil
+      Duel::Lane.open(config, settings(processes: 2), {"baseline" => side.call("baseline", trees.fetch("b"), "jruby"),
+                                                        "candidate" => side.call("candidate", trees.fetch("c"), "ruby")}) do
+        dir = workers.made.assoc("head-1").fetch(3)
+        envs = %w[base-1 head-1 head-2].map { |label| workers.made.assoc(label).last.fetch(:env) }
+
+        assert_equal [{"V" => "baseline"}, {"V" => "candidate", "DUEL_NATIVE_COPIES" => File.join(dir, "head-1.native")},
+          {"V" => "candidate", "DUEL_NATIVE_COPIES" => File.join(dir, "head-2.native")}], envs
+        copies = %w[head-1 head-2].map { |label| File.join(dir, "#{label}.native", "my_gem", "ext.#{dlext}") }
+
+        assert_equal %w[c c], copies.map { |path| File.read(path) }
+        refute File.identical?(copies.first, copies.last), "a file of each worker's own"
+        refute File.identical?(copies.first, File.join(trees.fetch("c"), "lib", "my_gem", "ext.#{dlext}"))
+        assert_equal ["my_gem/ext.#{dlext}"], Dir.glob("**/*", base: File.join(dir, "head-1.native")).select { |p| File.file?(File.join(dir, "head-1.native", p)) }
+      end
+
+      refute_path_exists dir, "gone with the lane"
+      Duel::Lane.open(config, settings(processes: 1), {"baseline" => side.call("baseline", trees.fetch("d"), "ruby"),
+                                                        "candidate" => side.call("candidate", trees.fetch("c"), "ruby")}) do
+        assert_equal({"V" => "baseline"}, workers.made.reverse.assoc("base-1").last.fetch(:env), "none to copy")
+      end
+    end
+  end
+
   # Unprepared, each version's tree, on the runner's Ruby.
   def test_the_versions_unprepared
     sides = Duel::Side.unprepared(config, settings(candidate_dir: File.join(tmpdir, "x", "..", "other")), File.join(tmpdir, "y", "..", "b"))

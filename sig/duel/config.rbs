@@ -242,9 +242,13 @@ module Duel
     # ext/ and a Rakefile, unless set.
     %a{pure} def build: () -> String?
 
+    # The variable that gives a worker the directory of its copies of its
+    # version's native extensions.
+    NATIVE_COPIES: String
+
     # Loads the version at +version_root+.
     # @api private
-    def load_into: (String version_root) -> void
+    def load_into: (String version_root, ?copies: String?) -> void
 
     # Uses a plugin, by its name: requires duel/+name+, and configures Duel
     # for it with +options+, once. Returns what that returned.

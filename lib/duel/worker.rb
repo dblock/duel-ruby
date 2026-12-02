@@ -38,7 +38,10 @@ module Duel
       # (What was loaded before the version, which loading it may take off
       # $LOADED_FEATURES, to load its own over: see Worker.twice.)
       before = $LOADED_FEATURES.dup
-      config.load_into(File.expand_path(version_root))
+      root = File.expand_path(version_root)
+      copies = ENV[Config::NATIVE_COPIES]
+      self.copies = {File.join(File.realpath(copies), "") => File.join(root, "lib")} if copies
+      config.load_into(root, copies: copies)
       TOPLEVEL_BINDING.receiver.extend(DSL)
       config.benchmark_files.each { |file| load file }
       Context.check
@@ -116,7 +119,8 @@ module Duel
     # (For the runner to check each version loaded its own builds: see
     # Lane#check_builds.) Of a feature loaded from more than one file, the
     # last.
-    def self.extensions(features = $LOADED_FEATURES, load_path = $LOAD_PATH) = loaded(features, load_path).transform_values(&:last)
+    def self.extensions(features = $LOADED_FEATURES, load_path = $LOAD_PATH, from = copies) =
+      loaded(features, load_path, from).transform_values(&:last)
 
     # The native extensions of +features+ loaded from more than one file,
     # as {feature => real paths}, in the order they loaded. In a baseline
@@ -125,15 +129,35 @@ module Duel
     # say), and then the version's own: as an extension can't be
     # unloaded, both stay loaded. (For the runner to fail: see
     # Lane#check_builds.)
-    def self.twice(features, load_path = $LOAD_PATH) = loaded(features, load_path).select { |_, paths| paths.size > 1 }
+    def self.twice(features, load_path = $LOAD_PATH, from = copies) =
+      loaded(features, load_path, from).select { |_, paths| paths.size > 1 }
 
-    # The native extensions loaded, as {feature => real paths}.
-    def self.loaded(features, load_path)
+    # The native extensions loaded, as {feature => real paths}, each of
+    # this worker's copies (+copies+: see .copies) as the file it's a copy
+    # of.
+    def self.loaded(features, load_path, copies)
       dirs = load_path.map { |dir| File.join(File.expand_path(dir), "") }
       features.select { |feature| File.absolute_path?(feature) && feature.end_with?(".#{RbConfig::CONFIG.fetch("DLEXT")}") }.group_by do |path|
         dir = dirs.select { |prefix| path.start_with?(prefix) }.max_by(&:size)
         dir ? path.delete_prefix(dir) : File.basename(path)
-      end.transform_values { |paths| paths.map { |path| File.realpath(path) }.uniq }
+      end.transform_values { |paths| paths.map { |path| original(File.realpath(path), copies) }.uniq }
+    end
+
+    # The file +path+ (a real path) is a copy of, where it's in a directory
+    # of +copies+ ({copies' directory => the lib/ they're of}), as a real
+    # path, or else +path+.
+    def self.original(path, copies)
+      found = copies.find { |copied, _| path.start_with?(copied) } or return path
+      dir, lib = found
+      File.realpath(File.join(lib, path.delete_prefix(dir)))
+    end
+
+    # This worker's copies of its version's native extensions (see
+    # Lane.copy_native), as {their directory (a real path, ending in "/")
+    # => the lib/ they're of}, or none.
+    @copies = {}
+    class << self
+      attr_accessor :copies
     end
 
     # The directories gems are installed in, Gem.path's that are there, as

@@ -88,6 +88,10 @@ module Duel
 
     def spawn: (String side, Integer index) -> WorkerProcess
 
+    # Copies each native extension in +root+'s lib/ to +dir+, returning
+    # +dir+, or nil where there's none.
+    def self.copy_native: (String root, String dir) -> String?
+
     # Fails where a worker's environment turns on one of CRuby's JITs that
     # it doesn't run.
     def check_jit: (String side, WorkerProcess worker, Hash[String, String?] env, String engine) -> void

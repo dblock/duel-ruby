@@ -97,7 +97,10 @@ module Duel
     def run(process)
       # (Code, without a command.)
       code = process.fetch("code") #: String
-      command = process.fetch("command") || [*(@launch ||= Rubies.launch(@ruby, @engine, @env)), "-I", File.join(@root, "lib"), "-e", code]
+      # (This worker's copies of its version's native extensions first,
+      # where it has them: see Lane.copy_native.)
+      libs = [@env[Config::NATIVE_COPIES], File.join(@root, "lib")].compact
+      command = process.fetch("command") || [*(@launch ||= Rubies.launch(@ruby, @engine, @env)), *libs.flat_map { |lib| ["-I", lib] }, "-e", code]
       runs = @runs ||= ProcessSample.new(@label, env: @env, chdir: @root, log: File.join(@dir, "#{@label}.log"), timeout: @timeout)
       runs.run(command)
     end
