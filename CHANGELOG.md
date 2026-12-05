@@ -109,6 +109,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   64 MB on the version that allocates more. Before, it came from the
   candidate alone, so a baseline that took far longer or allocated far
   more could swap, or go past `--timeout`.
+- A baseline worker that loaded the candidate's native extension as
+  well as its own says so (which fails the run) in two cases it
+  missed, where it named the two builds differently and so took them
+  for two extensions: where the candidate's `lib/` wasn't on the load
+  path and a directory above it was (`.`, say), and where an extension
+  was required by its path (`require_relative`), so loaded by its real
+  path, under a load path that reached it through a symbolic link.
 
 ## [0.3.2] - 2026-12-02
 
