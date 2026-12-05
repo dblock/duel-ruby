@@ -1,0 +1,116 @@
+name: bored-ci
+
+# A trial of bored-ci (https://github.com/dblock/bored-ci) on the slowest
+# entries of the Test workflow: one coordinator holds a queue of test files
+# for each system and Ruby, and each queue has the workers that its tests
+# need. (macOS's JRuby jobs stay out: at most 5 macOS jobs run at once, and
+# they already run the tests in 3 processes.)
+on:
+  push:
+    branches: [dblock/bored-ci]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  # bored-ci's main, which has no release yet: each job builds the actions from it.
+  BORED_CI_REF: 5937051ded998b1bd81e69a807ac14d115e05553
+
+jobs:
+  coordinator:
+    name: coordinator
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with:
+          repository: dblock/bored-ci
+          ref: ${{ env.BORED_CI_REF }}
+          path: .bored-ci
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: .bored-ci/package-lock.json
+      - name: Build bored-ci
+        working-directory: .bored-ci
+        run: npm ci && npm run build
+      # Test files, as `rake test:parallel` hands them out, at most 2 at
+      # once: there are few, and some take far longer than the rest.
+      - uses: ./.bored-ci/coordinator
+        with:
+          list: files
+          queues: 6
+          batch: auto:2
+
+  worker:
+    name: ${{ matrix.entry.queue }} / worker ${{ matrix.entry.worker }}
+    runs-on: ${{ matrix.entry.os }}
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      id-token: write
+    strategy:
+      fail-fast: false
+      matrix:
+        entry:
+          - { queue: windows-jruby-10.1, os: windows-latest, ruby: jruby-10.1, worker: 1, workers: 4 }
+          - { queue: windows-jruby-10.1, os: windows-latest, ruby: jruby-10.1, worker: 2, workers: 4 }
+          - { queue: windows-jruby-10.1, os: windows-latest, ruby: jruby-10.1, worker: 3, workers: 4 }
+          - { queue: windows-jruby-10.1, os: windows-latest, ruby: jruby-10.1, worker: 4, workers: 4 }
+          - { queue: windows-jruby-10.0, os: windows-latest, ruby: jruby-10.0, worker: 1, workers: 4 }
+          - { queue: windows-jruby-10.0, os: windows-latest, ruby: jruby-10.0, worker: 2, workers: 4 }
+          - { queue: windows-jruby-10.0, os: windows-latest, ruby: jruby-10.0, worker: 3, workers: 4 }
+          - { queue: windows-jruby-10.0, os: windows-latest, ruby: jruby-10.0, worker: 4, workers: 4 }
+          - { queue: windows, os: windows-latest, ruby: "4.0", worker: 1, workers: 3 }
+          - { queue: windows, os: windows-latest, ruby: "4.0", worker: 2, workers: 3 }
+          - { queue: windows, os: windows-latest, ruby: "4.0", worker: 3, workers: 3 }
+          - { queue: jruby-10.1, os: ubuntu-latest, ruby: jruby-10.1, worker: 1, workers: 3 }
+          - { queue: jruby-10.1, os: ubuntu-latest, ruby: jruby-10.1, worker: 2, workers: 3 }
+          - { queue: jruby-10.1, os: ubuntu-latest, ruby: jruby-10.1, worker: 3, workers: 3 }
+          - { queue: jruby-10.0, os: ubuntu-latest, ruby: jruby-10.0, worker: 1, workers: 3 }
+          - { queue: jruby-10.0, os: ubuntu-latest, ruby: jruby-10.0, worker: 2, workers: 3 }
+          - { queue: jruby-10.0, os: ubuntu-latest, ruby: jruby-10.0, worker: 3, workers: 3 }
+          - { queue: jruby-head, os: ubuntu-latest, ruby: jruby-head, worker: 1, workers: 2 }
+          - { queue: jruby-head, os: ubuntu-latest, ruby: jruby-head, worker: 2, workers: 2 }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with:
+          repository: dblock/bored-ci
+          ref: ${{ env.BORED_CI_REF }}
+          path: .bored-ci
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: .bored-ci/package-lock.json
+      - name: Build bored-ci
+        working-directory: .bored-ci
+        shell: bash
+        run: npm ci && npm run build
+      # (JRuby 10 needs Java 21, and Windows's runner has 17 first.)
+      - if: matrix.entry.os == 'windows-latest' && startsWith(matrix.entry.ruby, 'jruby')
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: ${{ matrix.entry.ruby }}
+          bundler-cache: true
+      # Each worker loads the tests once and runs every batch in that process.
+      - uses: ./.bored-ci/worker
+        env:
+          COVERAGE: "false"
+          # JRuby's --dev starts each process faster, and the tests start many
+          JRUBY_OPTS: ${{ startsWith(matrix.entry.ruby, 'jruby') && '--dev' || '' }}
+        with:
+          queue: ${{ matrix.entry.queue }}
+          workers: ${{ matrix.entry.workers }}
+          serve: minitest
