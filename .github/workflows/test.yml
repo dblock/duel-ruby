@@ -2,7 +2,7 @@ name: Test
 
 on:
   push:
-    branches: [main]
+    branches: [main, dblock/windows-queue-trial]
     # The plugins (plugins/*) have workflows of their own (plugin-*.yml).
     paths-ignore:
       - "plugins/**"
