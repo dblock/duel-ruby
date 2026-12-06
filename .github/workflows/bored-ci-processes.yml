@@ -1,19 +1,19 @@
 name: bored-ci Processes
 
-# A trial of bored-ci's processes input (https://github.com/dblock/bored-ci/pull/88):
-# each build is one worker job that runs the tests in 3 processes, as
-# `rake test:parallel` did, from a queue.
+# A trial of bored-ci's processes input (https://github.com/dblock/bored-ci/pull/88)
+# on the JRuby builds: several worker jobs for a build, each running the tests
+# in several processes, from a queue.
 on:
   push:
-    branches: [dblock/processes-trial]
+    branches: [dblock/processes-workers-trial]
   workflow_dispatch:
 
 permissions:
   contents: read
 
 env:
-  # The head of bored-ci's pull request 88: each job builds the actions from it.
-  BORED_CI_REF: a9b9ab01c7c986e2a293bf1aa9bbca42aa9eb2c8
+  # bored-ci's main branch: each job builds the actions from it.
+  BORED_CI_REF: 11b00ab7366a65d21accc1960d4743a5d8649cb4
 
 jobs:
   coordinator:
@@ -39,12 +39,12 @@ jobs:
       - uses: ./.bored-ci/coordinator
         with:
           list: files
-          queues: 6
+          queues: 5
           batch: auto:2
           timeout: 2400
 
   worker:
-    name: ${{ matrix.entry.queue }} (${{ matrix.entry.processes }} processes)
+    name: ${{ matrix.entry.queue }} (${{ matrix.entry.worker }} of ${{ matrix.entry.workers }})
     runs-on: ${{ matrix.entry.os }}
     timeout-minutes: 45
     permissions:
@@ -54,12 +54,17 @@ jobs:
       fail-fast: false
       matrix:
         entry:
-          - { queue: windows-jruby-10.1, os: windows-latest, ruby: jruby-10.1, processes: 3 }
-          - { queue: ubuntu-jruby-10.1, os: ubuntu-latest, ruby: jruby-10.1, processes: 3 }
-          - { queue: windows-4.0, os: windows-latest, ruby: "4.0", processes: 3 }
-          - { queue: macos-4.0, os: macos-latest, ruby: "4.0", processes: 3 }
-          - { queue: ubuntu-3.4, os: ubuntu-latest, ruby: "3.4", processes: 3 }
-          - { queue: ubuntu-4.0, os: ubuntu-latest, ruby: "4.0", processes: auto }
+          - { queue: windows-jruby-3x2, os: windows-latest, ruby: jruby-10.1, worker: 1, workers: 3, processes: 2 }
+          - { queue: windows-jruby-3x2, os: windows-latest, ruby: jruby-10.1, worker: 2, workers: 3, processes: 2 }
+          - { queue: windows-jruby-3x2, os: windows-latest, ruby: jruby-10.1, worker: 3, workers: 3, processes: 2 }
+          - { queue: windows-jruby-2x3, os: windows-latest, ruby: jruby-10.1, worker: 1, workers: 2, processes: 3 }
+          - { queue: windows-jruby-2x3, os: windows-latest, ruby: jruby-10.1, worker: 2, workers: 2, processes: 3 }
+          - { queue: ubuntu-jruby-2x2, os: ubuntu-latest, ruby: jruby-10.1, worker: 1, workers: 2, processes: 2 }
+          - { queue: ubuntu-jruby-2x2, os: ubuntu-latest, ruby: jruby-10.1, worker: 2, workers: 2, processes: 2 }
+          - { queue: ubuntu-jruby-2x3, os: ubuntu-latest, ruby: jruby-10.1, worker: 1, workers: 2, processes: 3 }
+          - { queue: ubuntu-jruby-2x3, os: ubuntu-latest, ruby: jruby-10.1, worker: 2, workers: 2, processes: 3 }
+          - { queue: macos-jruby-2x2, os: macos-latest, ruby: jruby-10.1, worker: 1, workers: 2, processes: 2 }
+          - { queue: macos-jruby-2x2, os: macos-latest, ruby: jruby-10.1, worker: 2, workers: 2, processes: 2 }
     steps:
       - uses: actions/checkout@v7
       - uses: actions/checkout@v7
@@ -91,6 +96,6 @@ jobs:
           JRUBY_OPTS: ${{ startsWith(matrix.entry.ruby, 'jruby') && '--dev' || '' }}
         with:
           queue: ${{ matrix.entry.queue }}
-          workers: 1
+          workers: ${{ matrix.entry.workers }}
           processes: ${{ matrix.entry.processes }}
           serve: minitest ${{ matrix.entry.os == 'windows-latest' && '-v' || matrix.entry.os == 'macos-latest' && '--show-skips' || '' }}
