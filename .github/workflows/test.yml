@@ -22,11 +22,13 @@ permissions:
   contents: read
 
 jobs:
-  # The builds: each Ruby on each system is a queue of the test files, and
-  # `workers` is how many runners take files from it at once
-  # (https://github.com/dblock/bored-ci). To give a build more runners, or
-  # fewer, change its number. (The slowest first, so they start before
-  # the rest. At most 5 macOS jobs run at once, so macOS's add up to 5.)
+  # The builds: each Ruby on each system is a queue of the test files.
+  # `workers` is how many runners take files from it at once, and
+  # `processes` how many each runner runs at once, as a runner has 4 cores
+  # (3 on macOS) (https://github.com/dblock/bored-ci). To give a build
+  # more of either, or fewer, change its number. (The slowest first, so
+  # they start before the rest. At most 5 macOS jobs run at once, so
+  # macOS's add up to 5.)
   builds:
     name: builds
     if: github.event_name != 'schedule'
@@ -40,19 +42,19 @@ jobs:
         env:
           BUILDS: |
             [
-              { "os": "windows-latest", "ruby": "jruby-10.1", "workers": 3 },
-              { "os": "windows-latest", "ruby": "jruby-10.0", "workers": 3 },
-              { "os": "macos-latest",   "ruby": "jruby-10.1", "workers": 2 },
-              { "os": "macos-latest",   "ruby": "jruby-10.0", "workers": 2 },
-              { "os": "ubuntu-latest",  "ruby": "jruby-head", "workers": 2 },
-              { "os": "ubuntu-latest",  "ruby": "jruby-10.1", "workers": 2 },
-              { "os": "ubuntu-latest",  "ruby": "jruby-10.0", "workers": 2 },
-              { "os": "windows-latest", "ruby": "4.0",        "workers": 2 },
-              { "os": "macos-latest",   "ruby": "4.0",        "workers": 1 },
-              { "os": "ubuntu-latest",  "ruby": "3.3",        "workers": 1 },
-              { "os": "ubuntu-latest",  "ruby": "3.4",        "workers": 1 },
-              { "os": "ubuntu-latest",  "ruby": "4.0",        "workers": 1 },
-              { "os": "ubuntu-latest",  "ruby": "ruby-head",  "workers": 1 }
+              { "os": "windows-latest", "ruby": "jruby-10.1", "workers": 3, "processes": 2 },
+              { "os": "windows-latest", "ruby": "jruby-10.0", "workers": 3, "processes": 2 },
+              { "os": "macos-latest",   "ruby": "jruby-10.1", "workers": 2, "processes": 2 },
+              { "os": "macos-latest",   "ruby": "jruby-10.0", "workers": 2, "processes": 2 },
+              { "os": "ubuntu-latest",  "ruby": "jruby-head", "workers": 2, "processes": 3 },
+              { "os": "ubuntu-latest",  "ruby": "jruby-10.1", "workers": 2, "processes": 3 },
+              { "os": "ubuntu-latest",  "ruby": "jruby-10.0", "workers": 2, "processes": 3 },
+              { "os": "windows-latest", "ruby": "4.0",        "workers": 1, "processes": 3 },
+              { "os": "macos-latest",   "ruby": "4.0",        "workers": 1, "processes": 3 },
+              { "os": "ubuntu-latest",  "ruby": "3.3",        "workers": 1, "processes": 3 },
+              { "os": "ubuntu-latest",  "ruby": "3.4",        "workers": 1, "processes": 3 },
+              { "os": "ubuntu-latest",  "ruby": "4.0",        "workers": 1, "processes": 3 },
+              { "os": "ubuntu-latest",  "ruby": "ruby-head",  "workers": 1, "processes": 3 }
             ]
         # One entry for each worker, with its build's queue, and its name:
         # the Ruby alone on Linux, and the system alone for its CRuby, as
@@ -125,8 +127,8 @@ jobs:
           bundler-cache: true
       # A development version's failure is advisory: the step's failure
       # shows, but the job (and its check) passes, with a warning.
-      # Each worker loads the tests once and runs the files it takes in
-      # that process, with coverage off (the Coverage job checks it). (On
+      # Each of a worker's processes loads the tests once and runs the files
+      # it takes, with coverage off (the Coverage job checks it). (On
       # Windows, each test is named as it runs, so that one that hangs
       # shows which. On macOS, the skipped tests are named, as what a
       # system can't measure shows there.)
@@ -141,6 +143,7 @@ jobs:
         with:
           queue: ${{ matrix.entry.queue }}
           workers: ${{ matrix.entry.workers }}
+          processes: ${{ matrix.entry.processes }}
           serve: minitest ${{ matrix.entry.os == 'windows-latest' && '-v' || matrix.entry.os == 'macos-latest' && '--show-skips' || '' }}
       - name: Note an advisory failure
         if: steps.ruby.outcome == 'failure' || steps.tests.outcome == 'failure'
