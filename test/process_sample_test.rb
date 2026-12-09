@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "test_helper"
+require "shellwords"
 
 # A process benchmark's runs: each a fresh process, run by a Ruby process
 # of its own, kept for the worker's life, that measures what its children
@@ -267,19 +268,27 @@ class ProcessSampleTest < DuelTest
   # process that ran it: the next run starts another. (The timeout is
   # short only for the one that hangs. A run's time includes starting
   # its Ruby process, where there isn't one, and on a busy machine,
-  # that can take more than a second.)
+  # that can take more than a second.) What hangs is a shell, which
+  # starts in a moment: a Ruby, a JVM on JRuby, could take longer than
+  # the timeout to start on a busy runner, and be killed before it
+  # started anything. On Windows, a Ruby, as there's no sh.
   def test_a_process_that_hangs
     started = File.join(tmpdir, "started")
     pids = File.join(tmpdir, "pids")
-    # (Long enough for a Ruby to start another, under mutant's load.)
-    timeout = (RUBY_ENGINE == "ruby") ? 2.0 : 15.0
+    # (On JRuby on Windows, long enough for a JVM to start another, on a
+    # busy machine.)
+    timeout = (windows? && RUBY_ENGINE != "ruby") ? 15.0 : 2.0
     other = ended_child
     runs = sampler
     noting { runs.run(["true"]) }
     runs.instance_variable_set(:@timeout, timeout)
-    # (Not Process.wait: JRuby's on Windows waits for nothing.)
-    command = [*ruby("File.write(ARGV[1], ''); pid = Process.spawn(RbConfig.ruby, '-e', 'sleep 60'); File.write(ARGV[0], pid.to_s); " \
-      "sleep 0.1 while (Process.kill(0, pid) rescue nil)"), pids, started]
+    command = if windows?
+      # (Not Process.wait: JRuby's on Windows waits for nothing.)
+      [*ruby("File.write(ARGV[1], ''); pid = Process.spawn(RbConfig.ruby, '-e', 'sleep 60'); File.write(ARGV[0], pid.to_s); " \
+        "sleep 0.1 while (Process.kill(0, pid) rescue nil)"), pids, started]
+    else
+      [": > #{Shellwords.escape(started)}; sleep 60 & echo $! > #{Shellwords.escape(pids)}; wait"]
+    end
     error = assert_raises(Duel::Failed) { noting { runs.run(command) } }
 
     assert_equal "head-1: #{command.join(" ")} didn't end within #{timeout}s (killed)", error.message
