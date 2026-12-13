@@ -1050,6 +1050,129 @@ duel:passed:
     - duel mark-passed "$DUEL_PASSED"
 ```
 
+## Run Duel on Buildkite
+
+`duel init --buildkite` writes a Buildkite pipeline, in
+`.buildkite/duel.yml`, instead of the GitHub Actions workflows. Upload
+it from your pipeline:
+
+```sh
+buildkite-agent pipeline upload .buildkite/duel.yml
+```
+
+The Duel step runs for a pull request, a push to your default branch,
+and a schedule, on your agents, with the Ruby and Bundler they have. It
+compares a pull request with the branch that it targets, a push with the
+commit before it, and on a schedule, your last release. Duel reads
+Buildkite's variables: a pull request's target, and its labels
+(`BUILDKITE_PULL_REQUEST_LABELS`), for
+[`c.accept_label`](configuration.md#accept-a-regression-with-a-label).
+On a schedule, it looks for a pull request that accepted a regression
+since your last release with `gh`, in the GitHub repository that
+`BUILDKITE_REPO` clones. A tag's build isn't a push, and the step
+doesn't run for one.
+
+Buildkite doesn't say which commit a push came after, so Duel compares
+a push with the commit before the one that the build is for, `HEAD~1`.
+A push of several
+commits is compared with the one before its last, so a regression in an
+earlier commit is missed. With
+[`c.push_base = :last_passed`](#compare-a-push-with-the-last-commit-that-passed),
+Duel compares a push with the last commit that it passed instead, so
+it isn't. The step after the Duel step marks that commit. It runs
+`duel mark-passed`, from RubyGems, with GitHub's `gh`, signed in with
+`DUEL_TOKEN`, a token that can push the branch, such as a fine-grained
+token with `contents: write`. Give the step `DUEL_TOKEN` from an agent
+hook or Buildkite's secrets. Without it, the step marks nothing, and
+Duel compares each push with the commit before it.
+
+With [`c.fail_on = :pull_requests`](configuration.md#fail-only-a-pull-request),
+a regression outside a pull request makes `duel` exit with status 3,
+and the step soft-fails on it (`soft_fail: exit_status: 3`), so the
+build shows a warning, not a failure. The Duel step's log, the build's
+annotation, and its `duel.md` artifact have the report. Duel doesn't
+comment on Buildkite.
+
+```yaml
+# .buildkite/duel.yml
+# Duel on Buildkite: https://github.com/sferik/duel-ruby/blob/main/docs/ci.md#run-duel-on-buildkite
+#
+# Upload it from your Buildkite pipeline:
+#
+#   buildkite-agent pipeline upload .buildkite/duel.yml
+#
+# It compares a pull request with the branch it targets, a push to the
+# default branch with the commit before it, and on a schedule, the last
+# release. Buildkite doesn't say which commit a push came after, so a
+# push of several commits is compared with the one before its last, and
+# a regression in an earlier one is missed. With c.push_base =
+# :last_passed in .duel.rb, a push is compared with the last commit Duel
+# passed instead, which the step after the Duel step marks. The Duel
+# step's log, the build's annotation, and its duel.md artifact have the
+# report.
+
+steps:
+  - label: ":crossed_swords: Duel"
+    key: "duel"
+    # A pull request, a push to the default branch, and a schedule: not a
+    # push to another branch, or a tag.
+    if: build.pull_request.id != null || build.branch == pipeline.default_branch || build.source == "schedule"
+    command: |
+      set -euo pipefail
+      # The baseline comes from history, tags included: the branch a pull
+      # request targets, the last commits Duel passed, and the releases.
+      if [ "$$(git rev-parse --is-shallow-repository)" = true ]; then git fetch --quiet --unshallow origin; fi
+      git fetch --quiet --tags origin "+refs/heads/duel/*:refs/remotes/origin/duel/*" || true
+      if [ -n "$${BUILDKITE_PULL_REQUEST_BASE_BRANCH:-}" ]; then
+        git fetch --quiet origin "$${BUILDKITE_PULL_REQUEST_BASE_BRANCH}"
+      fi
+      bundle install
+      status=0
+      DUEL_OUTPUT=duel.env bundle exec duel --markdown duel.md || status=$$?
+      if [ -s duel.md ]; then
+        style="info"
+        [ "$$status" -eq 3 ] && style="warning"
+        [ "$$status" -ne 0 ] && [ "$$status" -ne 3 ] && style="error"
+        buildkite-agent annotate --context "duel" --style "$$style" < duel.md || true
+      fi
+      exit "$$status"
+    # A regression outside a pull request, where only a pull request
+    # fails (c.fail_on in .duel.rb), exits 3: a warning.
+    soft_fail:
+      - exit_status: 3
+    artifact_paths:
+      - "duel.md"
+      - "duel.env"
+
+  # With c.push_base = :last_passed in .duel.rb, a push is compared with
+  # the last commit Duel passed, which a branch marks (duel/passed/main
+  # for main), so slowdowns too small for any one push to fail add up
+  # until they fail one. This step moves the branch (as Duel names it,
+  # DUEL_PASSED, in the Duel step's duel.env) to a push that passed (or
+  # makes it), but never back: where a newer push's step moved it first,
+  # it stays. It runs `duel mark-passed`, from RubyGems, and GitHub's gh,
+  # signed in with DUEL_TOKEN, a token that can push the branch (contents:
+  # write), from an agent hook or Buildkite's secrets, say. Without one,
+  # it marks nothing. To accept a regression, move the branch yourself
+  # (for main, git push origin main:duel/passed/main).
+  - label: ":crossed_swords: Duel passed"
+    key: "duel-passed"
+    depends_on: "duel"
+    if: build.pull_request.id == null && build.branch == pipeline.default_branch && build.source != "schedule"
+    # One at a time, as each may delete the branch and make it again: two
+    # at once could both delete it, and the second to make it would fail.
+    concurrency: 1
+    concurrency_group: "$BUILDKITE_PIPELINE_SLUG/duel-passed"
+    command: |
+      set -euo pipefail
+      if [ -z "$${DUEL_TOKEN:-}" ]; then echo "duel: no DUEL_TOKEN, so no push is marked passed"; exit 0; fi
+      buildkite-agent artifact download "duel.env" .
+      passed="$$(sed -n 's/^DUEL_PASSED=//p' "duel.env")"
+      if [ -z "$$passed" ]; then exit 0; fi
+      gem install duel --version '0.3.2' --no-document
+      GH_TOKEN="$$DUEL_TOKEN" duel mark-passed "$$passed"
+```
+
 ## Run each version on its own Ruby on CI
 
 With [`c.ruby = :version_file`](configuration.md#run-each-version-on-its-own-ruby),

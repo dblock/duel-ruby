@@ -267,7 +267,7 @@ of its own, so making it quicker is the better fix.
 | `0` | Nothing got slower, or there was nothing to compare. |
 | `1` | Something got slower, or a benchmark failed. |
 | `2` | Duel couldn't compare. |
-| `3` | Something got slower outside a merge request on GitLab CI, where only a merge request fails ([`c.fail_on`](docs/configuration.md#fail-only-a-pull-request)). The job that `duel init --gitlab` writes lets it fail, as a warning. |
+| `3` | Something got slower outside a merge request on GitLab CI, or a pull request on Buildkite, where only a merge request or pull request fails ([`c.fail_on`](docs/configuration.md#fail-only-a-pull-request)). The job that `duel init --gitlab` writes lets it fail, as a warning, as does the step that `duel init --buildkite` writes. |
 
 ## Run Duel in CI
 
@@ -284,7 +284,9 @@ duel:
 
 `duel init --gitlab` writes GitLab CI jobs for you, which compare a
 merge request with the branch it targets and comment on it. See
-[Run Duel on GitLab CI](docs/ci.md#run-duel-on-gitlab-ci).
+[Run Duel on GitLab CI](docs/ci.md#run-duel-on-gitlab-ci). And
+`duel init --buildkite` writes a Buildkite pipeline. See
+[Run Duel on Buildkite](docs/ci.md#run-duel-on-buildkite).
 
 To run Duel from Rake, define a task with `Duel::RakeTask`. Any
 arguments after the task's name are passed to `duel`, and the task

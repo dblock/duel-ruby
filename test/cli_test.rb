@@ -333,20 +333,33 @@ class CLITest < DuelTest
   end
 
   # On Buildkite: a push's baseline (HEAD~1) and branch (BUILDKITE_BRANCH),
-  # a schedule's baseline and repository (BUILDKITE_PROJECT_SLUG), and a
-  # pull request's target (BUILDKITE_PULL_REQUEST_BASE_BRANCH).
+  # a schedule's baseline and repository on GitHub (from BUILDKITE_REPO,
+  # not the pipeline's BUILDKITE_PROJECT_SLUG), and a pull request's
+  # target (BUILDKITE_PULL_REQUEST_BASE_BRANCH). A tag's build is no push.
   def test_on_buildkite
-    bk = {"BUILDKITE" => "true", "BUILDKITE_BRANCH" => "main", "BUILDKITE_PROJECT_SLUG" => "puma/puma",
-          "BUILDKITE_PULL_REQUEST_BASE_BRANCH" => "trunk"}
-    push = cli(env: bk.merge("BUILDKITE_SOURCE" => "webhook", "BUILDKITE_PULL_REQUEST" => "false")).parse
+    bk = {"BUILDKITE" => "true", "BUILDKITE_BRANCH" => "main", "BUILDKITE_PROJECT_SLUG" => "acme-ci/perf",
+          "BUILDKITE_REPO" => "git@github.com:acme/widget.git", "BUILDKITE_PULL_REQUEST_BASE_BRANCH" => "trunk"}
+    # (Buildkite's "false" is a string of its own.)
+    push = cli(env: bk.merge("BUILDKITE_SOURCE" => "webhook", "BUILDKITE_PULL_REQUEST" => +"false")).parse
     pr = cli(env: bk.merge("BUILDKITE_SOURCE" => "webhook", "BUILDKITE_PULL_REQUEST" => "42")).parse
     schedule = cli(env: bk.merge("BUILDKITE_SOURCE" => "schedule", "BUILDKITE_PULL_REQUEST" => "false")).parse
+    https = bk.merge("BUILDKITE_SOURCE" => "schedule", "BUILDKITE_REPO" => "https://github.com/acme/widget.git")
 
     assert_equal ["HEAD~1", "main", nil], [push.base, push.pushed, push.target]
     assert_equal [nil, nil, "origin/trunk"], [pr.base, pr.pushed, pr.target]
-    assert_equal ["last-release", "puma/puma"], [schedule.base, schedule.repository]
+    assert_equal ["last-release", "acme/widget"], [schedule.base, schedule.repository]
+    assert_equal "acme/widget", cli(env: https).parse.repository, "by its https URL"
+    assert_equal "acme/widget", cli(env: https.merge("BUILDKITE_REPO" => "https://github.com/acme/widget")).parse.repository, "without .git"
+    assert_equal "acme/w.js", cli(env: https.merge("BUILDKITE_REPO" => "https://github.com/acme/w.js.git")).parse.repository, "a dot in its name"
+    assert_nil cli(env: https.merge("BUILDKITE_REPO" => "git@gitlab.com:acme/widget.git")).parse.repository, "not GitHub's"
+    assert_nil cli(env: https.merge("BUILDKITE_REPO" => "https://github.com/acme/widget/tree/x")).parse.repository, "not a repository's"
+    assert_nil cli(env: https.merge("BUILDKITE_REPO" => "xhttps://github.com/acme/widget")).parse.repository, "not one at the start"
+    assert_nil cli(env: bk.merge("BUILDKITE_SOURCE" => "webhook", "BUILDKITE_PULL_REQUEST" => "false")).parse.repository, "a push's"
     assert_nil cli(env: bk.merge("BUILDKITE_SOURCE" => "ui", "BUILDKITE_PULL_REQUEST" => "false")).parse.base, "manual UI build"
     assert_nil cli(env: bk.merge("BUILDKITE_SOURCE" => "webhook", "BUILDKITE" => "")).parse.pushed, "not Buildkite"
+    tag = cli(env: bk.merge("BUILDKITE_SOURCE" => "webhook", "BUILDKITE_PULL_REQUEST" => "false", "BUILDKITE_TAG" => "v1.0.0")).parse
+
+    assert_equal [nil, nil], [tag.base, tag.pushed], "a tag's"
   end
 
   # A baseline that's a directory, by --base (or DUEL_BASE): the last

@@ -36,9 +36,10 @@ class MarkPassedTest < DuelTest
   # the calls in +failing+ fail, and comparing the push with the commit
   # it marks says +compared+. Returns its exit status, and the calls to
   # gh.
-  def on_github(at: nil, message: "Duel passed #{OLDER}\n", failing: [], compared: "behind", blocker: nil)
+  def on_github(at: nil, message: "Duel passed #{OLDER}\n", failing: [], compared: "behind", blocker: nil,
+    env: GITHUB.merge("GITHUB_SHA" => PUSHED))
     calls = []
-    run = command("duel/passed/main", env: GITHUB.merge("GITHUB_SHA" => PUSHED))
+    run = command("duel/passed/main", env:)
     ats = Array(at)
     next_at = -> { (ats.size > 1) ? ats.shift : ats.first }
     run.define_singleton_method(:gh) do |*args, quiet: false|
@@ -65,6 +66,34 @@ class MarkPassedTest < DuelTest
     assert_equal [0, [looked, *marked, made(:quiet)]], [status, calls]
     assert_equal "duel mark-passed: duel/passed/main marks #{PUSHED}\n", @out.string
     assert_empty @err.string
+  end
+
+  # On Buildkite, for a repository on GitHub: the push's commit is
+  # BUILDKITE_COMMIT, in the repository BUILDKITE_REPO is, by either of
+  # its URLs, as GITHUB_SHA in GITHUB_REPOSITORY would be.
+  def test_on_buildkite
+    %w[git@github.com:me/mine.git https://github.com/me/mine.git https://github.com/me/mine].each do |url|
+      status, calls = on_github(env: {"BUILDKITE_REPO" => url, "BUILDKITE_COMMIT" => PUSHED})
+
+      assert_equal [0, [looked, *marked, made(:quiet)]], [status, calls], url
+    end
+    _, calls = on_github(env: {"BUILDKITE_REPO" => "git@github.com:other/repo.git", "GITHUB_REPOSITORY" => "me/mine", "GITHUB_SHA" => PUSHED})
+
+    assert_equal [looked, *marked, made(:quiet)], calls, "GitHub's own first"
+    missing = assert_raises(KeyError) { on_github(env: {"BUILDKITE_REPO" => "git@gitlab.com:me/mine.git", "BUILDKITE_COMMIT" => PUSHED}) }
+
+    assert_equal "GITHUB_REPOSITORY", missing.key, "not GitHub's"
+  end
+
+  # The repository on GitHub: GITHUB_REPOSITORY, where it's set, or the
+  # one BUILDKITE_REPO is, or none.
+  def test_the_github_repository
+    buildkite = {"BUILDKITE_REPO" => "git@github.com:other/repo.git"}
+
+    assert_equal "me/mine", Duel::Forge.github_repository(buildkite.merge("GITHUB_REPOSITORY" => "me/mine"))
+    assert_equal "other/repo", Duel::Forge.github_repository(buildkite.merge("GITHUB_REPOSITORY" => ""))
+    assert_equal "other/repo", Duel::Forge.github_repository(buildkite)
+    assert_nil Duel::Forge.github_repository({})
   end
 
   # Moved forward, to a mark whose parent is the mark before, where GitHub

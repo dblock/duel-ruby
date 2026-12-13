@@ -211,7 +211,7 @@ module Duel
       settings.accepted = variable("DUEL_ACCEPTED")
       # (Where Duel finds what a label accepted since the last release, on
       # a schedule: see Baseline#merged_accepted.)
-      settings.repository = variable("GITHUB_REPOSITORY", "BUILDKITE_PROJECT_SLUG") if event == "schedule" && !gitlab?
+      settings.repository = Forge.github_repository(@env) if event == "schedule" && !gitlab?
       settings
     end
 
@@ -398,10 +398,15 @@ module Duel
     # Whether warnings use plain `duel: ` prefixes and exit status WARNED.
     def plain_warnings? = gitlab? || buildkite?
 
-    # What a Buildkite build is for, as GitHub Actions names it.
+    # What a Buildkite build is for, as GitHub Actions names it: a pull
+    # request's (BUILDKITE_PULL_REQUEST, a number) is pull_request, and
+    # one a push started (BUILDKITE_SOURCE, webhook) is push, but a tag's
+    # (BUILDKITE_TAG) is tag, as a tag is no branch to compare a push to.
+    # Others are their source: schedule, or ui, say.
     def buildkite_event
       pull = variable("BUILDKITE_PULL_REQUEST")
-      return "pull_request" if pull && pull != "false"
+      return "pull_request" if pull && !pull.eql?("false")
+      return "tag" if variable("BUILDKITE_TAG")
 
       source = variable("BUILDKITE_SOURCE")
       (source == "webhook") ? "push" : source
@@ -428,8 +433,10 @@ module Duel
 
     # The baseline a run on CI is for, as its event says, where neither
     # --base nor DUEL_BASE names one: for a push, the commit before it
-    # (on GitHub Actions, the event's before, and on GitLab CI,
-    # CI_COMMIT_BEFORE_SHA), for a merge queue, its base, and on a
+    # (on GitHub Actions, the event's before, on GitLab CI,
+    # CI_COMMIT_BEFORE_SHA, and on Buildkite, which doesn't say, the
+    # commit before HEAD, so a push of several commits is compared with
+    # the one before its last), for a merge queue, its base, and on a
     # schedule, the last release (Baseline::LAST_RELEASE). Nil for the
     # rest: a pull request, whose baseline is where HEAD left the branch
     # it targets, as outside CI.

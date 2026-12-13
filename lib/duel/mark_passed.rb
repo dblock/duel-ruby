@@ -11,7 +11,9 @@ module Duel
   # It moves the branch forward to mark the push's commit (or makes it),
   # but never back: where a newer push's run marked it first, it stays.
   # On GitHub Actions, through gh (GITHUB_SHA, in GITHUB_REPOSITORY), to
-  # a commit of its own that names the push's (see #on_github), and on
+  # a commit of its own that names the push's (see #on_github), as on
+  # Buildkite, for a repository on GitHub (BUILDKITE_COMMIT, in the one
+  # BUILDKITE_REPO is: see Forge.github_repository), and on
   # GitLab CI, through its API, signed in with DUEL_TOKEN, to the push's
   # commit (CI_COMMIT_SHA). It checks nothing out, and runs none of the
   # code.
@@ -45,7 +47,7 @@ module Duel
       raise OptionParser::NeedlessArgument, branches.drop(1).first if branches.size > 1
 
       branch = branches.first #: String
-      gitlab? ? on_gitlab(branch, @env.fetch("CI_COMMIT_SHA")) : on_github(branch, @env.fetch("GITHUB_SHA"))
+      gitlab? ? on_gitlab(branch, @env.fetch("CI_COMMIT_SHA")) : on_github(branch, @env["GITHUB_SHA"] || @env.fetch("BUILDKITE_COMMIT"))
     rescue OptionParser::ParseError => e
       @err.puts "#{command}: #{e}"
       2

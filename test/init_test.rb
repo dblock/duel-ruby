@@ -902,6 +902,15 @@ class InitTest < DuelTest
     assert_equal jobs.sub("ruby:3.4", "ruby:#{ruby_version}"), init.files.fetch(".gitlab/duel.gitlab-ci.yml")
   end
 
+  # And the Buildkite pipeline.
+  def test_the_guides_buildkite_pipeline
+    pipeline = repo_file("docs/ci.md")[/^```yaml\n# \.buildkite\/duel\.yml\n(.*?)^```$/m, 1]
+    init = init("--buildkite")
+    init.send(:parser).parse(["--buildkite"])
+
+    assert_equal pipeline, init.files.fetch(".buildkite/duel.yml")
+  end
+
   # And the one that comments on a pull request.
   def test_the_guides_comment_workflow
     workflow = repo_file("docs/ci.md")[/^```yaml\n# \.github\/workflows\/perf-comment\.yml\n(.*?)^```$/m, 1]
@@ -976,20 +985,36 @@ class InitTest < DuelTest
   end
 
   # --buildkite writes a Buildkite pipeline (.buildkite/duel.yml) instead of
-  # GitHub Actions workflows, and supports projects in subdirectories.
+  # GitHub Actions workflows: a step that runs Duel for a pull request, a
+  # push to the default branch and a schedule, and one after it that
+  # marks a push to the default branch passed.
   def test_buildkite
     gem
+
     assert_equal 0, init("--buildkite").run
     assert_includes @out.string, "  create    .buildkite/duel.yml\n"
-    assert_includes @out.string, "Upload .buildkite/duel.yml from your Buildkite pipeline."
+    assert_includes @out.string, "Upload .buildkite/duel.yml from your Buildkite pipeline, and give it DUEL_TOKEN as it says"
     refute_path_exists File.join(root, ".github")
     pipeline = YAML.safe_load(read(".buildkite/duel.yml"))
-    step = pipeline.fetch("steps").first
+    step, passed = pipeline.fetch("steps")
 
     assert_equal ["duel", [{"exit_status" => 3}], %w[duel.md duel.env]], step.values_at("key", "soft_fail", "artifact_paths")
+    assert_equal 'build.pull_request.id != null || build.branch == pipeline.default_branch || build.source == "schedule"', step.fetch("if"),
+      "a pull request, a push to the default branch, and a schedule"
     assert_includes step.fetch("command"), "DUEL_OUTPUT=duel.env bundle exec duel --markdown duel.md"
     assert_includes step.fetch("command"), "buildkite-agent annotate"
+    assert_includes step.fetch("command"), 'if [ "$$(git rev-parse --is-shallow-repository)" = true ]', "from any directory"
+    assert_equal ["duel-passed", "duel", 1, "$BUILDKITE_PIPELINE_SLUG/duel-passed"],
+      passed.values_at("key", "depends_on", "concurrency", "concurrency_group")
+    assert_equal 'build.pull_request.id == null && build.branch == pipeline.default_branch && build.source != "schedule"', passed.fetch("if")
+    assert_includes passed.fetch("command"), "gem install duel --version '#{Duel::VERSION}' --no-document\n"
+    assert_includes passed.fetch("command"), %(buildkite-agent artifact download "duel.env" .\n)
+    assert_includes passed.fetch("command"), %(GH_TOKEN="$$DUEL_TOKEN" duel mark-passed "$$passed"\n)
+  end
 
+  # And for a project in a subdirectory of its repository, a pipeline of
+  # its own, whose steps are its own, and run there.
+  def test_buildkite_in_a_subdirectory
     system("git", "init", "--quiet", tmpdir, exception: true)
     project = File.join(tmpdir, "gems", "parser")
     FileUtils.mkdir_p(File.join(project, "lib"))
@@ -1000,6 +1025,10 @@ class InitTest < DuelTest
 
     assert_equal ["duel-gems-parser", %w[gems/parser/duel.md gems/parser/duel.env]], sub_step.values_at("key", "artifact_paths")
     assert_includes sub_step.fetch("command"), "cd gems/parser"
+    sub_passed = sub_pipeline.fetch("steps").last
+
+    assert_equal %w[duel-gems-parser-passed duel-gems-parser], sub_passed.values_at("key", "depends_on")
+    assert_includes sub_passed.fetch("command"), %(buildkite-agent artifact download "gems/parser/duel.env" .\n)
   end
 
   # --check says whether each workflow is what it writes, or how it

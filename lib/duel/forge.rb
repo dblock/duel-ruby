@@ -12,6 +12,21 @@ module Duel
   # GitLab token (#gitlab_token).
   # @api private
   module Forge
+    # A repository on GitHub, as Buildkite gives its URL (BUILDKITE_REPO):
+    # git@github.com:OWNER/NAME.git or https://github.com/OWNER/NAME.git
+    # (or without .git), with OWNER/NAME.
+    GITHUB_URL = %r{\A(?:git@github\.com:|https://github\.com/)([\w.-]+/[\w.-]+?)(?:\.git)?\z}
+
+    # The repository on GitHub, OWNER/NAME, in +env+: GITHUB_REPOSITORY,
+    # or on Buildkite, the one BUILDKITE_REPO is, where it's GitHub's, or
+    # nil.
+    def self.github_repository(env)
+      named = env["GITHUB_REPOSITORY"]
+      return named unless named.to_s.empty?
+
+      env["BUILDKITE_REPO"].to_s[GITHUB_URL, 1]
+    end
+
     private
 
     # What gh api prints, given +args+ (and +input+ on its standard
@@ -76,7 +91,7 @@ module Duel
     # Whether it runs on GitLab CI (GITLAB_CI, set and not empty).
     def gitlab? = !@env["GITLAB_CI"].to_s.empty?
 
-    def repository = @env.fetch("GITHUB_REPOSITORY")
+    def repository = Forge.github_repository(@env) || @env.fetch("GITHUB_REPOSITORY")
 
     # The project's path in GitLab's API.
     def project = "/projects/#{@env.fetch("CI_PROJECT_ID")}"

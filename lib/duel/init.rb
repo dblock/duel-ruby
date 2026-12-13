@@ -314,7 +314,8 @@ module Duel
         "Include #{gitlab_file} from .gitlab-ci.yml, and add the tokens it says to, for comments. On a merge request, the job " \
           "compares the code with the branch it targets."
       elsif @buildkite
-        "Upload #{buildkite_file} from your Buildkite pipeline. On a pull request, the step compares the code with the branch it targets."
+        "Upload #{buildkite_file} from your Buildkite pipeline, and give it DUEL_TOKEN as it says, to mark a push passed. On a " \
+          "pull request, the step compares the code with the branch it targets."
       else
         "Commit and push. On a pull request, the workflow compares the code with the branch it targets, and comments with the " \
           "report when a benchmark fails (c.comment in #{config_file} says when)."

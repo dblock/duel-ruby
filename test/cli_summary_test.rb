@@ -350,21 +350,29 @@ class CLISummaryTest < DuelTest
     assert_equal 0, gitlab.call("merge_request_event", env: labeled).first, "accepted, by the merge request's labels"
     assert_equal 1, gitlab.call("merge_request_event", env: labeled.merge("DUEL_LABELS" => "[]")).first, "DUEL_LABELS first"
     assert_equal 1, gitlab.call("merge_request_event", env: {"CI_MERGE_REQUEST_LABELS" => "bug,duel: accepted"}).first, "by name"
+  end
 
-    # Buildkite: warns with exit 3 outside a pull request, and reads BUILDKITE_PULL_REQUEST_LABELS.
+  # On Buildkite, as on GitLab CI: where only a pull request fails, a
+  # regression outside one (a push, a schedule, or a tag's build, which
+  # is no push) warns, with WARNED, which the step soft-fails on. A pull
+  # request's labels (BUILDKITE_PULL_REQUEST_LABELS) accept a regression.
+  def test_on_buildkite
+    output = File.join(tmpdir, "duel.env")
+    configure("c.fail_on = :pull_requests")
     bk = lambda do |source, pr: "false", env: {}|
       File.write(output, "")
       exit = run_faked(passed: false,
         env: {"BUILDKITE" => "true", "BUILDKITE_SOURCE" => source, "BUILDKITE_PULL_REQUEST" => pr, "DUEL_OUTPUT" => output}.merge(env))
       [exit, @out.string.lines.grep(/slower, but/).join]
     end
+    warned = "duel: slower, but only a pull request fails (c.fail_on), so this push passes\n"
 
-    assert_equal [3, warned], bk.call("webhook"), "Buildkite push warns with exit 3"
-    assert_equal [3, warned.sub("push", "schedule")], bk.call("schedule"), "Buildkite schedule warns with exit 3"
-    assert_equal [1, ""], bk.call("webhook", pr: "42"), "Buildkite PR fails"
+    assert_equal [3, warned], bk.call("webhook"), "a push"
+    assert_equal [3, warned.sub("push", "schedule")], bk.call("schedule")
+    assert_equal [3, warned.sub("push", "tag")], bk.call("webhook", env: {"BUILDKITE_TAG" => "v1.0.0"}), "a tag's build is no push"
+    assert_equal [1, ""], bk.call("webhook", pr: "42"), "a pull request"
     assert_equal [0, "duel: slower, but accepted with the duel: accept label\n"],
-      bk.call("webhook", pr: "42", env: {"BUILDKITE_PULL_REQUEST_LABELS" => "bug,duel: accept"}),
-      "Buildkite PR accepted by BUILDKITE_PULL_REQUEST_LABELS"
+      bk.call("webhook", pr: "42", env: {"BUILDKITE_PULL_REQUEST_LABELS" => "bug,duel: accept"}), "accepted, by its labels"
   end
 
   # A push that couldn't compare fails either way, and its commit gets a

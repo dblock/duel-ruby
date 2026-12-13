@@ -84,6 +84,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   land in it. `:off` runs JRuby's workers with the Epsilon collector,
   which never collects. TruffleRuby's collector can't be turned off, so
   a run on it with `:off` fails.
+- Buildkite. `duel init --buildkite` writes a pipeline
+  (`.buildkite/duel.yml`) with a step that runs Duel for a pull request,
+  a push to the default branch and a schedule, and shows its report in
+  the build's annotation, and a step that marks a push passed, for
+  `c.push_base = :last_passed`. On Buildkite, Duel compares a pull
+  request with the branch it targets (`BUILDKITE_PULL_REQUEST_BASE_BRANCH`),
+  reads its labels (`BUILDKITE_PULL_REQUEST_LABELS`), compares a push
+  with the commit before it, as Buildkite doesn't say which commit a
+  push came after, and outside a pull request, where only a pull
+  request fails, exits 3, which the step shows as a warning. `duel
+  mark-passed` marks a push on Buildkite (`BUILDKITE_COMMIT`), in the
+  GitHub repository that `BUILDKITE_REPO` clones. See
+  [Run Duel on Buildkite](docs/ci.md#run-duel-on-buildkite).
 
 ### Fixed
 

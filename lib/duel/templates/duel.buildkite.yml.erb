@@ -1,23 +1,33 @@
-# Duel on Buildkite: https://github.com/sferik/duel-ruby/blob/main/docs/ci.md
+# Duel on Buildkite: https://github.com/sferik/duel-ruby/blob/main/docs/ci.md#run-duel-on-buildkite
 #
 # Upload it from your Buildkite pipeline:
 #
 #   buildkite-agent pipeline upload <%= buildkite_file %>
 #
 # It compares a pull request with the branch it targets, a push to the
-# default branch with the commit before it (or as c.push_base in .duel.rb
-# says, the last commit Duel passed), and on a schedule, the last release.
-# The Duel step's log, build annotation, and duel.md artifact have the report.
+# default branch with the commit before it, and on a schedule, the last
+# release. Buildkite doesn't say which commit a push came after, so a
+# push of several commits is compared with the one before its last, and
+# a regression in an earlier one is missed. With c.push_base =
+# :last_passed in .duel.rb, a push is compared with the last commit Duel
+# passed instead, which the step after the Duel step marks. The Duel
+# step's log, the build's annotation, and its duel.md artifact have the
+# report.
 
 steps:
   - label: ":crossed_swords: Duel<%= " (#{working_directory})" if working_directory %>"
     key: "<%= suffixed("duel") %>"
+    # A pull request, a push to the default branch, and a schedule: not a
+    # push to another branch, or a tag.
+    if: build.pull_request.id != null || build.branch == pipeline.default_branch || build.source == "schedule"
     command: |
       set -euo pipefail
 <% if working_directory -%>
       cd <%= working_directory %>
 <% end -%>
-      if [ -f .git/shallow ]; then git fetch --quiet --unshallow origin; fi
+      # The baseline comes from history, tags included: the branch a pull
+      # request targets, the last commits Duel passed, and the releases.
+      if [ "$$(git rev-parse --is-shallow-repository)" = true ]; then git fetch --quiet --unshallow origin; fi
       git fetch --quiet --tags origin "+refs/heads/duel/*:refs/remotes/origin/duel/*" || true
       if [ -n "$${BUILDKITE_PULL_REQUEST_BASE_BRANCH:-}" ]; then
         git fetch --quiet origin "$${BUILDKITE_PULL_REQUEST_BASE_BRANCH}"
@@ -32,8 +42,38 @@ steps:
         buildkite-agent annotate --context "<%= suffixed("duel") %>" --style "$$style" < duel.md || true
       fi
       exit "$$status"
+    # A regression outside a pull request, where only a pull request
+    # fails (c.fail_on in .duel.rb), exits 3: a warning.
     soft_fail:
       - exit_status: 3
     artifact_paths:
       - "<%= working_directory ? "#{working_directory}/" : "" %>duel.md"
       - "<%= working_directory ? "#{working_directory}/" : "" %>duel.env"
+
+  # With c.push_base = :last_passed in .duel.rb, a push is compared with
+  # the last commit Duel passed, which a branch marks (<%= passed_branch %>/main
+  # for main), so slowdowns too small for any one push to fail add up
+  # until they fail one. This step moves the branch (as Duel names it,
+  # DUEL_PASSED, in the Duel step's duel.env) to a push that passed (or
+  # makes it), but never back: where a newer push's step moved it first,
+  # it stays. It runs `duel mark-passed`, from RubyGems, and GitHub's gh,
+  # signed in with DUEL_TOKEN, a token that can push the branch (contents:
+  # write), from an agent hook or Buildkite's secrets, say. Without one,
+  # it marks nothing. To accept a regression, move the branch yourself
+  # (for main, git push origin main:<%= passed_branch %>/main).
+  - label: ":crossed_swords: Duel passed<%= " (#{working_directory})" if working_directory %>"
+    key: "<%= suffixed("duel") %>-passed"
+    depends_on: "<%= suffixed("duel") %>"
+    if: build.pull_request.id == null && build.branch == pipeline.default_branch && build.source != "schedule"
+    # One at a time, as each may delete the branch and make it again: two
+    # at once could both delete it, and the second to make it would fail.
+    concurrency: 1
+    concurrency_group: "$BUILDKITE_PIPELINE_SLUG/<%= suffixed("duel") %>-passed"
+    command: |
+      set -euo pipefail
+      if [ -z "$${DUEL_TOKEN:-}" ]; then echo "duel: no DUEL_TOKEN, so no push is marked passed"; exit 0; fi
+      buildkite-agent artifact download "<%= working_directory ? "#{working_directory}/" : "" %>duel.env" .
+      passed="$$(sed -n 's/^DUEL_PASSED=//p' "<%= working_directory ? "#{working_directory}/" : "" %>duel.env")"
+      if [ -z "$$passed" ]; then exit 0; fi
+      gem install duel --version '<%= Duel::VERSION %>' --no-document
+      GH_TOKEN="$$DUEL_TOKEN" duel mark-passed "$$passed"
