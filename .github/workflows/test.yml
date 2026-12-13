@@ -21,6 +21,13 @@ on:
 permissions:
   contents: read
 
+env:
+  # bored-ci's main branch, which each job below builds the actions from
+  # until a release has the key that closes the queues in pull requests
+  # from forks. Then they become dblock/bored-ci/coordinator@v0 and
+  # dblock/bored-ci/worker@v0.
+  BORED_CI_REF: 2367a8eb21ede53b0957b9765e1a13d31d8ec6e5
+
 jobs:
   # The builds: each Ruby on each system is a queue of the test files.
   # `workers` is how many runners take files from it at once, and
@@ -83,12 +90,23 @@ jobs:
     permissions:
       contents: read
       # (The queues let in only the jobs of this run, which prove it with
-      # a token GitHub signs. A pull request from a fork gets none: the
-      # queues are open there, with a warning.)
+      # a token GitHub signs, or, in a pull request from a fork, which
+      # gets none, with a key in the Actions cache.)
       id-token: write
     steps:
       - uses: actions/checkout@v7
-      - uses: dblock/bored-ci/coordinator@v0
+      - uses: actions/checkout@v7
+        with:
+          repository: dblock/bored-ci
+          ref: ${{ env.BORED_CI_REF }}
+          path: .bored-ci
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+      - name: Build bored-ci
+        working-directory: .bored-ci
+        run: npm ci && npm run build
+      - uses: ./.bored-ci/coordinator
         with:
           list: files
           queues: ${{ needs.builds.outputs.queues }}
@@ -113,6 +131,18 @@ jobs:
         entry: ${{ fromJSON(needs.builds.outputs.workers) }}
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with:
+          repository: dblock/bored-ci
+          ref: ${{ env.BORED_CI_REF }}
+          path: .bored-ci
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+      - name: Build bored-ci
+        working-directory: .bored-ci
+        shell: bash
+        run: npm ci && npm run build
       # (JRuby 10 needs Java 21, and Windows's runner has 17 first.)
       - if: matrix.entry.os == 'windows-latest' && startsWith(matrix.entry.ruby, 'jruby')
         uses: actions/setup-java@v6
@@ -135,7 +165,7 @@ jobs:
       - name: Run tests
         id: tests
         continue-on-error: ${{ endsWith(matrix.entry.ruby, '-head') }}
-        uses: dblock/bored-ci/worker@v0
+        uses: ./.bored-ci/worker
         env:
           COVERAGE: "false"
           # JRuby's --dev starts each process faster, and the tests start many
