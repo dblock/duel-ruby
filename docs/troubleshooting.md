@@ -88,6 +88,21 @@ To fix it, require what loads your library in a block that runs once the
 version has loaded, such as `c.in_worker`, not at the top of `.duel.rb`
 or as a plugin loads.
 
+## A slowdown that you added doesn't fail
+
+A file of benchmarks that loads your library by its path, such as
+`require_relative "../lib/my_gem"`, loads the same file in both
+versions' workers when the file is the candidate's, so the baseline's
+worker runs the candidate's code too. Both versions then run the same
+code, and every benchmark measures the same, whatever you changed.
+Warnings such as `already initialized constant` that name a file in
+each version's tree are a sign of it.
+
+To fix it, require the library through the load path, as `require
+"my_gem"`, which loads each version's own `lib/`. To check a setup, add a slowdown that you can
+measure, such as a loop of a few hundred calls in a method that a
+benchmark calls, and run `duel`. It should fail.
+
 ## Duel says that the versions' paths differ in length
 
 The baseline's path is as long and as deep as your project's, because

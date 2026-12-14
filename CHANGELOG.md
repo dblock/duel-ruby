@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Troubleshooting says what to do when a slowdown that you added
+  doesn't fail: a file of benchmarks that loads the library by its path
+  (`require_relative`) loads the candidate's in both versions' workers.
+
 ## [0.4.0] - 2026-12-14
 
 ### Added
