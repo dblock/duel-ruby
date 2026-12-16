@@ -90,8 +90,10 @@ jobs:
       id-token: write
     steps:
       - uses: actions/checkout@v7
-      - uses: dblock/bored-ci/coordinator@e6fcb22c00d0230618bd7fcecc9ae5c564ead9dc # v0.8.0
+      - uses: dblock/bored-ci/coordinator@a8b47780c92ef1d0e13248fbbc13decee0d48221 # build of main, not a release
         with:
+          tunnel: artifacts
+          store: memory
           list: files
           queues: ${{ needs.builds.outputs.queues }}
           batch: auto:2
@@ -137,7 +139,7 @@ jobs:
       - name: Run tests
         id: tests
         continue-on-error: ${{ endsWith(matrix.entry.ruby, '-head') }}
-        uses: dblock/bored-ci/worker@e6fcb22c00d0230618bd7fcecc9ae5c564ead9dc # v0.8.0
+        uses: dblock/bored-ci/worker@a8b47780c92ef1d0e13248fbbc13decee0d48221 # build of main, not a release
         env:
           COVERAGE: "false"
           # JRuby's --dev starts each process faster, and the tests start many
